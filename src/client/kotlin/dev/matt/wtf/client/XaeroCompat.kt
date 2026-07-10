@@ -66,7 +66,13 @@ object XaeroCompat {
     // scale x/z by the dimension's coordinate scale, add to the world's
     // current WaypointSet) so name/initials/color can be set, which the
     // public createTemporaryWaypoint API doesn't expose.
-    fun addNamedTemporaryWaypoint(x: Int, y: Int, z: Int, name: String, initials: String, colorName: String): Boolean {
+    //
+    // targetDim: dimension the box actually lives in (e.g. "minecraft:the_nether").
+    // When it differs from the dimension currently loaded client-side, the
+    // waypoint is written into THAT dimension's own MinimapWorld/waypoint set
+    // instead of the current one, so it shows up on the correct map layer
+    // instead of misleadingly appearing in the dimension the player is in.
+    fun addNamedTemporaryWaypoint(x: Int, y: Int, z: Int, name: String, initials: String, colorName: String, targetDim: String): Boolean {
         if (!present) return false
         return try {
             val builtInClass = Class.forName("xaero.hud.minimap.BuiltInHudModules")
@@ -75,15 +81,34 @@ object XaeroCompat {
 
             val worldClass = Class.forName("xaero.hud.minimap.world.MinimapWorld")
             val worldManager = session.javaClass.getMethod("getWorldManager").invoke(session)
-            val world = worldManager.javaClass.getMethod("getCurrentWorld").invoke(worldManager) ?: return false
+            val currentWorld = worldManager.javaClass.getMethod("getCurrentWorld").invoke(worldManager) ?: return false
 
             val dimensionHelper = session.javaClass.getMethod("getDimensionHelper").invoke(session)
-            val dimCoordScale = dimensionHelper.javaClass.getMethod("getDimCoordinateScale", worldClass)
-                .invoke(dimensionHelper, world) as Double
-            val dimTypeScale = Minecraft.getInstance().level?.dimensionType()?.coordinateScale() ?: 1.0
-            val scale = dimTypeScale / dimCoordScale
-            val scaledX = Math.floor(x * scale).toInt()
-            val scaledZ = Math.floor(z * scale).toInt()
+            val currentDimId = Minecraft.getInstance().level?.dimension()?.identifier()?.toString()
+            val world = if (currentDimId == targetDim) {
+                currentWorld
+            } else {
+                val pathClass = Class.forName("xaero.hud.path.XaeroPath")
+                val getFullPath = worldClass.getMethod("getFullPath")
+                val currentPath = getFullPath.invoke(currentWorld)
+                val dimKey = net.minecraft.resources.ResourceKey.create(
+                    net.minecraft.core.registries.Registries.DIMENSION,
+                    net.minecraft.resources.Identifier.parse(targetDim)
+                )
+                val dirName = dimensionHelper.javaClass.getMethod(
+                    "getDimensionDirectoryName", net.minecraft.resources.ResourceKey::class.java
+                ).invoke(dimensionHelper, dimKey) as String
+                val targetPath = pathClass.getMethod("resolveSibling", String::class.java).invoke(currentPath, dirName)
+                worldManager.javaClass.getMethod("getWorld", pathClass).invoke(worldManager, targetPath)
+                    ?: worldManager.javaClass.getMethod("addWorld", pathClass).invoke(worldManager, targetPath)
+                    ?: return false
+            }
+
+            // Waypoint goes straight into the target dimension's own
+            // MinimapWorld, in that dimension's native local coords - same
+            // as if placed while standing there, no scale conversion needed.
+            val scaledX = x
+            val scaledZ = z
 
             val colorClass = Class.forName("xaero.hud.minimap.waypoint.WaypointColor")
             val color = colorClass.getField(colorName).get(null)

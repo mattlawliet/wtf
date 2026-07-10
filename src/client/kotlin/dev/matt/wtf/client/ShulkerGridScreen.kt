@@ -501,7 +501,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
 
         // Locate button - points HUD compass / blinks overlay or slot for this entry
         val locateBtnY = btnY + btnHeight + 4
-        val locateLabel = "Locate"
+        val locateLabel = if (WTFClient.getLocateTarget()?.uuid == selected.id) "Un-locate" else "Locate"
         val locateBtnWidth = font.width(locateLabel) + 10
 
         // Add Waypoint button - only when Xaero's Minimap is installed, sits

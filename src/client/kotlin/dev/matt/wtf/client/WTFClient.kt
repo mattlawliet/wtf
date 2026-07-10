@@ -726,7 +726,7 @@ object WTFClient : ClientModInitializer {
         // full 20min safety net, so it's gone soon if the player just glanced
         // in, but reopening right away still shows it.
         openChestPos?.let { p ->
-            locateTarget?.let { if (it.pos == p && it.dim == level.dimension().identifier().toString()) it.expireAtTick = tickCounter + 200 }
+            locateTarget?.let { if (it.pos == p && it.dim == level.dimension().identifier().toString()) it.expireAtTick = tickCounter + LOCATE_FOUND_DECAY_TICKS }
         }
 
         val menu = (screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>)?.menu ?: return
@@ -1147,6 +1147,10 @@ object WTFClient : ClientModInitializer {
         var expireAtTick: Int = startTick + 24000
     )
 
+    // ~2s - short grace period after the box is found (hovered/opened) before
+    // the compass/overlay/marker clears, was 200 (10s) and felt sticky.
+    private const val LOCATE_FOUND_DECAY_TICKS = 40
+
     private var locateTarget: LocateTarget? = null
 
     fun getLocateTarget(): LocateTarget? = locateTarget
@@ -1174,7 +1178,7 @@ object WTFClient : ClientModInitializer {
         val shulkerId = BuiltInRegistries.ITEM.getKey(entry.stack.item).toString()
         val waypointName = "SB: ${entry.name.string}"
         val colorName = XaeroCompat.waypointColorNameFor(shulkerId)
-        if (XaeroCompat.addNamedTemporaryWaypoint(pos.x, pos.y, pos.z, waypointName, "SB", colorName)) {
+        if (XaeroCompat.addNamedTemporaryWaypoint(pos.x, pos.y, pos.z, waypointName, "SB", colorName, state.dim)) {
             // ChatFormatting shares the same 16 color names Xaero's WaypointColor
             // uses, so the chat confirmation can match the waypoint's actual color.
             val chatColor = try {
@@ -1189,14 +1193,31 @@ object WTFClient : ClientModInitializer {
         }
     }
 
+    private fun dimDisplayName(dim: String): String = when (dim) {
+        "minecraft:overworld" -> "the Overworld"
+        "minecraft:the_nether" -> "the Nether"
+        "minecraft:the_end" -> "the End"
+        else -> dim
+    }
+
     fun locateEntry(entry: ShulkerEntry) {
+        if (locateTarget?.uuid == entry.id) {
+            locateTarget = null
+            Minecraft.getInstance().player?.sendSystemMessage(Component.literal("Stopped locating."))
+            return
+        }
         val state = trackedShulkers[entry.id] ?: return
         when (state.state) {
             "block", "ex-inv" -> {
                 val pos = resolveWorldPos(state)
                 locateTarget = LocateTarget(entry.id, state.dim, pos, tickCounter)
                 val player = Minecraft.getInstance().player
-                if (pos != null) {
+                val currentDim = player?.level()?.dimension()?.identifier()?.toString()
+                if (pos != null && currentDim != null && currentDim != state.dim) {
+                    player.sendSystemMessage(Component.literal(
+                        "${entry.name.string} is in ${dimDisplayName(state.dim)} - compass will point once you're there."
+                    ))
+                } else if (pos != null) {
                     player?.sendSystemMessage(Component.literal("Pointing with the UI compass."))
                 } else {
                     player?.sendSystemMessage(Component.literal("Couldn't resolve a position to locate."))
@@ -2129,6 +2150,10 @@ object WTFClient : ClientModInitializer {
         }
 
         openShulkerKey = currentKey
+        // Opening the targeted box's own screen means it's found - short
+        // decay instead of the full close+200-tick wait, so it's gone almost
+        // right away but doesn't vanish mid-glance.
+        locateTarget?.let { if (it.uuid == currentKey) it.expireAtTick = tickCounter + LOCATE_FOUND_DECAY_TICKS }
 
         val currentEntry = currentKey?.let { trackedShulkers[it] }
         val isHappy = currentEntry?.happy ?: false
@@ -2230,7 +2255,7 @@ object WTFClient : ClientModInitializer {
         // locateTarget already) - matches by uuid, not position, since the
         // player's hitResult (used to derive a pos) may already point
         // elsewhere by the time the screen actually closes.
-        locateTarget?.let { if (it.uuid == openShulkerKey) it.expireAtTick = tickCounter + 200 }
+        locateTarget?.let { if (it.uuid == openShulkerKey) it.expireAtTick = tickCounter + LOCATE_FOUND_DECAY_TICKS }
         openShulkerKey = null
         val mc = Minecraft.getInstance()
         val level = mc.level ?: return
