@@ -482,18 +482,33 @@ object WTFClient : ClientModInitializer {
         clickPreSnapshot = null
         if (menu.containerId != ledgerMenuId) return
         val post = captureMenuShulkers(menu, copy = false)
+        val player = Minecraft.getInstance().player
 
         fun sameStack(a: ItemStack, b: ItemStack) =
             ItemStack.hashItemAndComponents(a) == ItemStack.hashItemAndComponents(b)
 
-        // Positions whose ledger-tracked shulker left, and positions that
-        // gained a (new or different) shulker stack this click.
-        val lost = pre.filterKeys { it in slotLedger }
-            .filter { (k, old) -> post[k]?.let { !sameStack(old, it) } ?: true }
+        fun isPlayerInvPos(pos: String): Boolean {
+            if (pos == "cursor" || player == null) return false
+            val idx = pos.removePrefix("s").toIntOrNull() ?: return false
+            return menu.slots.getOrNull(idx)?.container == player.inventory
+        }
+
+        // slotLedger only tracks non-player-inventory slots (see seedLedger),
+        // so a shulker dragged OUT of the player's own inventory into an open
+        // chest has no ledger entry to find here - fall back to its live
+        // stamp (survives local click prediction even though slotLedger
+        // never saw it) so the move is still caught instantly instead of
+        // waiting on the slower packet-confirmed repair pass.
+        fun resolveUUID(pos: String, stack: ItemStack): String? =
+            slotLedger[pos] ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
+
+        // Positions whose tracked shulker left, and positions that gained a
+        // (new or different) shulker stack this click.
+        val lost = pre.filter { (k, old) -> resolveUUID(k, old) != null && (post[k]?.let { !sameStack(old, it) } ?: true) }
         val gained = post.filter { (k, now) -> pre[k]?.let { !sameStack(it, now) } ?: true }.toMutableMap()
 
         for ((fromPos, oldStack) in lost) {
-            val uuid = slotLedger[fromPos] ?: continue
+            val uuid = resolveUUID(fromPos, oldStack) ?: continue
             // 1. uuid stamp survived the move
             var toPos = gained.entries.firstOrNull { getItemUUID(it.value) == uuid }?.key
             // 2. exact same stack landed elsewhere
@@ -506,11 +521,11 @@ object WTFClient : ClientModInitializer {
                 // A swap can move the displaced stack into fromPos - only drop
                 // mappings we are overwriting, not unrelated ones.
                 slotLedger.entries.removeAll { it.key == toPos }
-                slotLedger[toPos] = uuid
                 gained.remove(toPos)
                 // Re-stamp: keeps the uuid fast path alive even after server
                 // resyncs stripped it from the stack.
                 if (getItemUUID(post[toPos]!!) != uuid) injectItemUUID(post[toPos]!!, uuid)
+                if (!isPlayerInvPos(toPos)) slotLedger[toPos] = uuid
                 log("ledger: $fromPos -> $toPos (${uuid.take(8)})")
             } else {
                 // Left the menu entirely (thrown out). Register an expectation
@@ -1838,8 +1853,14 @@ object WTFClient : ClientModInitializer {
             )
         }
 
-        ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
+        ClientPlayConnectionEvents.JOIN.register { _, _, client ->
             load()
+            // Without this, repairSlotUUIDs/onMenuClickPost stay dead until the
+            // player opens some screen this session (ledgerMenuId starts at a
+            // sentinel that never matches the player's own default inventory
+            // menu), so a pickup before that first open never gets the fast
+            // repair path.
+            client.player?.let { ledgerMenuId = it.inventoryMenu.containerId }
         }
 
         // Detect items being dropped (inv -> item)
