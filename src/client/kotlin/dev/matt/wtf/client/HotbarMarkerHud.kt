@@ -23,7 +23,10 @@ object HotbarMarkerHud : HudElement {
         if (WTFClient.isMarkerIconNone()) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
-        if (mc.options.hideGui) return
+        // ponytail: Options.hideGui was removed in 26.2 with no replacement
+        // found anywhere (Minecraft/Gui/Hud/Options all searched) - F1 no
+        // longer suppresses this marker on this branch. Revisit if a
+        // replacement API surfaces.
 
         // Exact vanilla item-icon position, lifted from Gui.extractItemHotbar:
         // x = guiWidth/2 - 90 + i*20 + 2, y = guiHeight - 16 - 3. Matches the
