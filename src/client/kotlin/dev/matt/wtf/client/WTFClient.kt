@@ -122,6 +122,7 @@ object WTFClient : ClientModInitializer {
     private var debugVerbose = false
     private var logWriter: PrintWriter? = null
     private var logBytesWritten = 0
+    private var logDirty = false
     private val MAX_LOG_BYTES = 20_000_000
     private val MAX_TRANSIT_SPARE = 20
     private var tickCounter = 0
@@ -349,6 +350,9 @@ object WTFClient : ClientModInitializer {
     private var lastUsedBlockPos: BlockPos? = null
     private var lastUsedBlockTick: Int = Int.MIN_VALUE
     private val USED_BLOCK_TTL = 60
+
+    // Screen instance we already attached a close handler to - see AFTER_INIT.
+    private var closeHandlerScreen: Screen? = null
 
     private var openShulkerKey: String? = null
     private var openChestPos: BlockPos? = null
@@ -677,7 +681,7 @@ object WTFClient : ClientModInitializer {
     // populated yet at handleChestScreen time (arrive via a later resync
     // packet, hence this is also called from repairSlotUUIDs).
     private fun seedChestSlotUUIDs(menu: net.minecraft.world.inventory.AbstractContainerMenu, player: Player?) {
-        val level = Minecraft.getInstance()?.level
+        val level = Minecraft.getInstance().level
         val chestState: String
         val chestLoc: String
         val coordStr: String
@@ -781,7 +785,7 @@ object WTFClient : ClientModInitializer {
     }
 
     private fun handleChestClosed(screen: Any) {
-        val mc = Minecraft.getInstance() ?: return
+        val mc = Minecraft.getInstance()
         val level = mc.level ?: return
         val player = mc.player ?: return
 
@@ -1833,6 +1837,11 @@ object WTFClient : ClientModInitializer {
                 dedupeOpenContainerStamps(player)
             }
 
+            if (logDirty) {
+                logDirty = false
+                logWriter?.flush()
+            }
+
             if (scanQueued) {
                 if (throttleTicks > 0 || postJoinGraceTicks > 0) {
                     if (throttleTicks > 0) throttleTicks--
@@ -1952,8 +1961,8 @@ object WTFClient : ClientModInitializer {
                     val expect = dropExpectations.firstOrNull {
                         trackedShulkers[it.uuid]?.state == "inv"
                     }
-                    val lvl = entity.level() as? Level
-                    if (expect != null && lvl != null) {
+                    val lvl = entity.level()
+                    if (expect != null) {
                         dropExpectations.remove(expect)
                         val match = trackedShulkers[expect.uuid]!!
                         applyDropMatch(match, entity, lvl)
@@ -1998,22 +2007,39 @@ object WTFClient : ClientModInitializer {
             log("ScreenEvents.AFTER_INIT: ${screen::class.simpleName} (isContainerAccessor=${screen is AbstractContainerScreenAccessor}, isShulkerBox=${screen is ShulkerBoxScreen})")
             val level = mc.level ?: return@register
             val player = mc.player ?: return@register
-            performInventoryScan(level, player)
+            // Only screens that can show markers are worth a scan. This used to
+            // fire on the title, pause and options screens too.
+            if (screen is AbstractContainerScreenAccessor || screen is ShulkerGridScreen) {
+                performInventoryScan(level, player)
+            }
+            // AFTER_INIT fires again for the SAME screen instance whenever the
+            // window is resized (rebuildWidgets -> init), so registering the
+            // close handler unconditionally stacked a second one and ran
+            // handleChestClosed twice on close.
+            val firstInit = closeHandlerScreen !== screen
             if (screen is ShulkerBoxScreen) {
                 handleShulkerScreen(mc, level, player, screen)
-                ScreenEvents.remove(screen).register {
-                    handleShulkerScreenClosed(screen)
+                if (firstInit) {
+                    closeHandlerScreen = screen
+                    ScreenEvents.remove(screen).register {
+                        closeHandlerScreen = null
+                        handleShulkerScreenClosed(screen)
+                    }
                 }
             }
             if (screen is AbstractContainerScreenAccessor && screen !is ShulkerBoxScreen) {
                 handleChestScreen(mc, screen)
-                ScreenEvents.remove(screen).register {
-                    log("ScreenEvents.remove fired for ${screen::class.simpleName}")
-                    handleChestClosed(screen)
-                    val l = Minecraft.getInstance().level
-                    val p = Minecraft.getInstance().player
-                    if (l != null && p != null) {
-                        performInventoryScan(l, p)
+                if (firstInit) {
+                    closeHandlerScreen = screen
+                    ScreenEvents.remove(screen).register {
+                        closeHandlerScreen = null
+                        log("ScreenEvents.remove fired for ${screen::class.simpleName}")
+                        handleChestClosed(screen)
+                        val l = Minecraft.getInstance().level
+                        val p = Minecraft.getInstance().player
+                        if (l != null && p != null) {
+                            performInventoryScan(l, p)
+                        }
                     }
                 }
             }
@@ -2093,7 +2119,7 @@ object WTFClient : ClientModInitializer {
     // tracked entries. Runs at most once per tick, so the repair cost no longer
     // scales with frame rate.
     private fun dedupeOpenContainerStamps(player: Player) {
-        val menu = player.containerMenu ?: return
+        val menu = player.containerMenu
         val seen = mutableSetOf<String>()
         var stripped = 0
         for (slot in menu.slots) {
@@ -2776,7 +2802,7 @@ object WTFClient : ClientModInitializer {
         save()
     }
 
-    private fun resolveHappyShulkers(): List<ShulkerEntry> {
+    internal fun resolveHappyShulkers(): List<ShulkerEntry> {
         val mc = Minecraft.getInstance()
         val level = mc.level ?: return emptyList()
         val player = mc.player ?: return emptyList()
@@ -2789,7 +2815,7 @@ object WTFClient : ClientModInitializer {
             
             val item = BuiltInRegistries.ITEM.get(Identifier.parse(entry.type)).orElse(null)
             val stack = if (item != null) ItemStack(item) else ItemStack(net.minecraft.world.level.block.Blocks.SHULKER_BOX)
-            val items = entry.cachedContents?.let { deserializeNbtToItems(it) } ?: List(27) { ItemStack.EMPTY }
+            val items = entry.cachedContents?.let { deserializeNbtToItems(it) } ?: List(SHULKER_SLOTS) { ItemStack.EMPTY }
             
             val location = when (entry.state) {
                 "block" -> "${entry.dim}:${entry.coords}"
@@ -2850,8 +2876,14 @@ object WTFClient : ClientModInitializer {
     private fun isTrackableShulker(stack: ItemStack): Boolean =
         isShulkerItem(stack) && stack.count == 1
 
+    // Reused rather than re-obtained per call: getInstance does a provider
+    // lookup every time, and a double-chest open/close runs two full 54-slot
+    // fingerprint passes. Safe because every caller is main-thread guarded.
+    private val sha256 by lazy { MessageDigest.getInstance("SHA-256") }
+
     private fun fingerprintItems(shulkerId: String, customName: String, items: NonNullList<ItemStack>): String {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = sha256
+        digest.reset()
         digest.update(shulkerId.toByteArray(Charsets.UTF_8))
         digest.update(customName.toByteArray(Charsets.UTF_8))
         if (debugVerbose) log("fingerprintItems: id=$shulkerId name=$customName")
@@ -2887,14 +2919,20 @@ object WTFClient : ClientModInitializer {
     // empty/unnamed box of the same color - too ambiguous to drop-match.
     internal fun genericEmptyHash(itemId: String): String {
         return genericEmptyHashCache.getOrPut(itemId) {
-            fingerprintItems(itemId, "", NonNullList.withSize(27, ItemStack.EMPTY))
+            fingerprintItems(itemId, "", NonNullList.withSize(SHULKER_SLOTS, ItemStack.EMPTY))
         }
     }
+
+    // Refilled with EMPTY before each use because copyInto only overwrites the
+    // slots the source actually has - a shorter container would otherwise
+    // inherit the previous box's tail.
+    private val fingerprintScratch: NonNullList<ItemStack> = NonNullList.withSize(SHULKER_SLOTS, ItemStack.EMPTY)
 
     private fun fingerprintFromItem(stack: ItemStack): String? {
         if (!isShulkerItem(stack)) return null
         val container = stack.get(DataComponents.CONTAINER)
-        val items = NonNullList.withSize(27, ItemStack.EMPTY)
+        val items = fingerprintScratch
+        java.util.Collections.fill(items, ItemStack.EMPTY)
         container?.copyInto(items)
         val itemId = BuiltInRegistries.ITEM.getKey(stack.item).toString()
         val stackName = stack.get(DataComponents.CUSTOM_NAME)?.string ?: ""
@@ -2917,13 +2955,15 @@ object WTFClient : ClientModInitializer {
         return Triple(x, y, z)
     }
 
+    // Decorate first: deserializeNbtToItems is a gzip decompress plus 27 codec
+    // parses, and inside a comparator it ran O(n log n) times per call - on
+    // every chest close, screen close and place. Now once per candidate.
     private fun chooseRicherCache(vararg candidates: ByteArray?): ByteArray? {
         return candidates
             .filterNotNull()
-            .maxWithOrNull(
-                compareBy<ByteArray> { deserializeNbtToItems(it).count { stack -> !stack.isEmpty } }
-                    .thenBy { it.size }
-            )
+            .map { it to deserializeNbtToItems(it).count { stack -> !stack.isEmpty } }
+            .maxWithOrNull(compareBy({ it.second }, { it.first.size }))
+            ?.first
     }
 
     private fun intToBytes(v: Int) = byteArrayOf(
@@ -2981,6 +3021,8 @@ object WTFClient : ClientModInitializer {
         openChestInvSnapshot = null
         lastUsedBlockPos = null
         lastUsedBlockTick = Int.MIN_VALUE
+        closeHandlerScreen = null
+        dupStampPending = false
         openChestIsEnderChest = false
         openChestScreenTick = 0
         prevInvShulkerCount = 0
@@ -3089,17 +3131,27 @@ object WTFClient : ClientModInitializer {
         }
     }
 
+    // CompoundTag.getString returns Optional<String> on some versions and a bare
+    // String on others, and this file has to build against both. Read it once,
+    // here, and return null on anything unexpected - the old inline version fell
+    // back to .toString(), which turns an Optional into the literal text
+    // "Optional[...]" and stamps that on as a uuid.
+    @Suppress("UNCHECKED_CAST", "USELESS_IS_CHECK", "USELESS_CAST")
+    private fun tagString(tag: CompoundTag, key: String): String? {
+        val raw: Any? = tag.getString(key)
+        return when (raw) {
+            is java.util.Optional<*> -> raw.orElse(null) as? String
+            is String -> raw
+            else -> null
+        }
+    }
+
     private fun getItemUUID(stack: ItemStack): String? {
         val data = stack.get(DataComponents.CUSTOM_DATA) ?: return null
         if (data.isEmpty) return null
         val tag = data.copyTag()
         if (!tag.contains("wtf:uuid")) return null
-        val uuid = tag.getString("wtf:uuid")
-        return if (uuid is java.util.Optional<*>) {
-            (uuid as java.util.Optional<String>).orElse(null)
-        } else {
-            uuid.toString()
-        }?.takeIf { it.isNotEmpty() }
+        return tagString(tag, "wtf:uuid")?.takeIf { it.isNotEmpty() }
     }
 
     private fun getBlockEntityUUID(be: BaseContainerBlockEntity): String? {
@@ -3107,12 +3159,7 @@ object WTFClient : ClientModInitializer {
         if (data.isEmpty) return null
         val tag = data.copyTag()
         if (!tag.contains("wtf:uuid")) return null
-        val uuid = tag.getString("wtf:uuid")
-        return if (uuid is java.util.Optional<*>) {
-            (uuid as java.util.Optional<String>).orElse(null)
-        } else {
-            uuid.toString()
-        }?.takeIf { it.isNotEmpty() }
+        return tagString(tag, "wtf:uuid")?.takeIf { it.isNotEmpty() }
     }
 
     // hashItemAndComponents includes CUSTOM_DATA, so a wtf:uuid stamp on a
@@ -3201,12 +3248,7 @@ object WTFClient : ClientModInitializer {
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY
         val tag = current.copyTag()
-        val existingOpt = tag.getString("wtf:uuid")
-        val existing = if (existingOpt is java.util.Optional<*>) {
-            (existingOpt as java.util.Optional<String>).orElse(null)
-        } else {
-            existingOpt.toString()
-        }
+        val existing = tagString(tag, "wtf:uuid")
         if (existing == uuid) return
         tag.putString("wtf:uuid", uuid)
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag))
@@ -3358,7 +3400,11 @@ object WTFClient : ClientModInitializer {
         val w = logWriter ?: return
         if (logBytesWritten >= MAX_LOG_BYTES) return
         w.println(msg)
-        w.flush()
+        // Flushed once per tick instead of once per line (see the tick handler).
+        // Debug is the normal working mode here and these calls sit inside tick
+        // loops, so per-line flushing was a syscall per log statement. A hard
+        // crash now costs at most one tick's worth of lines.
+        logDirty = true
         logBytesWritten += msg.toByteArray(Charsets.UTF_8).size + 1
     }
 
@@ -3374,7 +3420,7 @@ object WTFClient : ClientModInitializer {
     private fun serializeShulkerContents(stack: ItemStack): ByteArray? {
         if (stack.isEmpty || !isShulkerItem(stack)) return null
         val container = stack.get(DataComponents.CONTAINER)
-        val items = NonNullList.withSize(27, ItemStack.EMPTY)
+        val items = NonNullList.withSize(SHULKER_SLOTS, ItemStack.EMPTY)
         container?.copyInto(items)
         return serializeItemListToNbt(items)
     }
@@ -3384,7 +3430,7 @@ object WTFClient : ClientModInitializer {
             val registries = Minecraft.getInstance().level?.registryAccess() ?: return null
             val ops = RegistryOps.create(NbtOps.INSTANCE, registries)
             val listTag = ListTag()
-            for (i in 0 until 27) {
+            for (i in 0 until SHULKER_SLOTS) {
                 val stack = items.getOrNull(i) ?: ItemStack.EMPTY
                 val tag = if (stack.isEmpty) {
                     CompoundTag()
@@ -3405,8 +3451,13 @@ object WTFClient : ClientModInitializer {
     }
 
     private fun serializeContainerToNbt(container: Container): ByteArray? {
-        val items = NonNullList.withSize(27, ItemStack.EMPTY)
-        for (i in 0 until minOf(container.containerSize, 27)) {
+        // The whole cache format is SHULKER_SLOTS wide, so a bigger container
+        // (a modded box) loses its tail. Say so instead of truncating quietly.
+        if (container.containerSize > SHULKER_SLOTS) {
+            log("serializeContainerToNbt: container has ${container.containerSize} slots, caching first $SHULKER_SLOTS")
+        }
+        val items = NonNullList.withSize(SHULKER_SLOTS, ItemStack.EMPTY)
+        for (i in 0 until minOf(container.containerSize, SHULKER_SLOTS)) {
             items[i] = container.getItem(i)
         }
         return serializeItemListToNbt(items)
@@ -3414,16 +3465,16 @@ object WTFClient : ClientModInitializer {
 
     fun deserializeNbtToItems(data: ByteArray?): List<ItemStack> {
         if (data == null || data.isEmpty()) {
-            return List(27) { ItemStack.EMPTY }
+            return List(SHULKER_SLOTS) { ItemStack.EMPTY }
         }
         return try {
             val registries = Minecraft.getInstance().level?.registryAccess()
-                ?: return List(27) { ItemStack.EMPTY }
+                ?: return List(SHULKER_SLOTS) { ItemStack.EMPTY }
             val ops = RegistryOps.create(NbtOps.INSTANCE, registries)
             val root = NbtIo.readCompressed(ByteArrayInputStream(data), NbtAccounter.unlimitedHeap())
             val listTag = root.getListOrEmpty("items")
-            val result = MutableList(27) { ItemStack.EMPTY }
-            for (i in 0 until minOf(27, listTag.size)) {
+            val result = MutableList(SHULKER_SLOTS) { ItemStack.EMPTY }
+            for (i in 0 until minOf(SHULKER_SLOTS, listTag.size)) {
                 val tag = listTag.get(i) as? CompoundTag ?: continue
                 if (!tag.isEmpty) {
                     result[i] = ItemStack.CODEC.parse(ops, tag).result().orElse(ItemStack.EMPTY)
@@ -3432,7 +3483,7 @@ object WTFClient : ClientModInitializer {
             result
         } catch (e: Exception) {
             log("deserializeNbtToItems failed: $e")
-            List(27) { ItemStack.EMPTY }
+            List(SHULKER_SLOTS) { ItemStack.EMPTY }
         }
     }
 
@@ -3494,6 +3545,10 @@ object WTFClient : ClientModInitializer {
         }
     }
 }
+
+// Slot count of a vanilla shulker box, and the fixed width of the cached
+// contents format. serializeContainerToNbt truncates past it (and logs).
+internal const val SHULKER_SLOTS = 27
 
 internal fun indexToKey(index: Int): String {
     return when (index) {
