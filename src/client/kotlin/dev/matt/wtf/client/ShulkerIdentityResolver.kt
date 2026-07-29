@@ -9,6 +9,49 @@ package dev.matt.wtf.client
 // Not `internal`: the unit tests compile as a separate module.
 object ShulkerIdentityResolver {
 
+    // THE ladder. Every container path resolves through this and only this, so
+    // the order lives in one place instead of being re-derived per call site.
+    // Strongest signal first:
+    //
+    //   1. a live wtf:uuid stamp on the stack
+    //   2. this session's slot ledger for this exact slot
+    //   3. the persisted slot ledger for this chest
+    //   4. a tracked entry that already records this exact slot
+    //   5. the content-hash fingerprint
+    //
+    // Hash is deliberately last. It is the one signal that drifts - ender wipes
+    // the stamp on every reopen and server resync perturbs nested NBT - so
+    // letting it outrank slot continuity is exactly how two identical boxes
+    // swapped identities. The chest-open path used to run it first.
+    //
+    // ledgerHint/persistedHint must already be validated by the caller
+    // (ledgerEntryMatchesStack) because rejecting one also evicts it, and this
+    // object does not own those maps.
+    fun resolveChestSlot(
+        trackedShulkers: Map<String, WTFClient.ShulkerState>,
+        stampUUID: String?,
+        ledgerHint: String?,
+        persistedHint: String?,
+        chestState: String,
+        slotIndex: Int,
+        stackHash: String,
+        stackName: String,
+        stackType: String,
+        hasCustomName: Boolean,
+        claimed: Set<String>,
+        genericEmptyHash: String
+    ): String? {
+        stampUUID?.takeIf { it in trackedShulkers && it !in claimed }?.let { return it }
+        ledgerHint?.let { return it }
+        persistedHint?.let { return it }
+        resolveBySlotIndex(trackedShulkers, chestState, slotIndex, stackType, stackName, hasCustomName, claimed)
+            ?.let { return it }
+        return resolveTrackedChestStack(
+            trackedShulkers, stackHash, stackName, stackType, hasCustomName, claimed,
+            genericEmptyHash = genericEmptyHash, preferHint = persistedHint, slotIndex = slotIndex
+        )
+    }
+
     // True when a tracked entry plausibly IS this stack - used to validate a
     // ledger/persisted slot->uuid mapping before trusting it. A box that left
     // the slot leaves a stale mapping behind; without this check the next

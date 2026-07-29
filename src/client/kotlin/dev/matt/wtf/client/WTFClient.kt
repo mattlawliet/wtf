@@ -149,7 +149,19 @@ object WTFClient : ClientModInitializer {
         var found: Boolean = false
     )
 
+    // Every collection in this object is unsynchronized (HashMap, ArrayDeque,
+    // IdentityHashMap). Packet handlers run once on the network thread before
+    // being rescheduled onto the main thread, so any mixin entry point
+    // reachable from packet handling has to skip the network-thread pass or it
+    // races the tick and render threads into a ConcurrentModificationException.
+    //
+    // ponytail: guard the handful of entry points instead of locking every
+    // collection. If a producer ever appears that has no main-thread pass at
+    // all, re-dispatch with mc.execute { } rather than dropping the event.
+    private fun onMainThread(): Boolean = Minecraft.getInstance().isSameThread
+
     fun onEntityRemoved(entityId: Int, reason: net.minecraft.world.entity.Entity.RemovalReason) {
+        if (!onMainThread()) return
         val eidStr = entityId.toString()
 
         // Fast path: entity was in "item" state (tick handler found it).
@@ -222,9 +234,7 @@ object WTFClient : ClientModInitializer {
     // count heuristics needed.
     fun onTakeItemEntity(itemEntityId: Int, collectorId: Int) {
         val mc = Minecraft.getInstance()
-        // Packet handlers run once on the network thread before being
-        // rescheduled onto the main thread - only act on the main-thread pass.
-        if (!mc.isSameThread) return
+        if (!onMainThread()) return
         val player = mc.player ?: return
         if (collectorId != player.id) return
 
@@ -314,6 +324,10 @@ object WTFClient : ClientModInitializer {
     private var prevHeldUUID: String? = null
     private var prevSelectedSlot: Int = -1
     private var scanQueued: Boolean = false
+    // Set by renderHappyMarkers when it sees one uuid stamped on two stacks;
+    // cleared by the tick handler, which does the actual repair. Render must
+    // stay read-only - see dedupeOpenContainerStamps.
+    private var dupStampPending: Boolean = false
     private var throttleTicks: Int = 0
     private var hotbarHealTicks: Int = 0
     private val THROTTLE_WINDOW = 5
@@ -328,6 +342,13 @@ object WTFClient : ClientModInitializer {
     // off the first post-join scan for 40 ticks (2s) to let it sync.
     private var postJoinGraceTicks: Int = 0
 
+
+    // Block the player last right-clicked, recorded at click time. The container
+    // screen only arrives a round-trip later, so mc.hitResult at that point is
+    // wherever the crosshair drifted to - see handleChestScreen.
+    private var lastUsedBlockPos: BlockPos? = null
+    private var lastUsedBlockTick: Int = Int.MIN_VALUE
+    private val USED_BLOCK_TTL = 60
 
     private var openShulkerKey: String? = null
     private var openChestPos: BlockPos? = null
@@ -451,6 +472,7 @@ object WTFClient : ClientModInitializer {
     }
 
     fun repairSlotUUIDs() {
+        if (!onMainThread()) return
         val player = Minecraft.getInstance().player ?: return
         val menu = player.containerMenu
         if (menu.containerId != ledgerMenuId) return
@@ -594,13 +616,25 @@ object WTFClient : ClientModInitializer {
         openChestPos = null
         val menu = (screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>)?.menu
         // Client-side the ender chest menu's container is a plain SimpleContainer
-        // (PlayerEnderChestContainer never reaches the client) - the only signal
-        // available is what block the player was looking at when it opened.
-        openChestIsEnderChest = run {
-            val hr = mc.hitResult
-            if (hr is net.minecraft.world.phys.BlockHitResult) {
-                BuiltInRegistries.BLOCK.getKey(level.getBlockState(hr.blockPos).block).toString() == "minecraft:ender_chest"
-            } else false
+        // (PlayerEnderChestContainer never reaches the client), so the block the
+        // player interacted with is the only available signal.
+        //
+        // Read it from the recorded click, NOT from mc.hitResult here: the open
+        // screen arrives a full round-trip later (~250ms on the usual test
+        // server), by which time the crosshair has often moved off the chest.
+        // Misreading it routes ender contents into the ex-inv path and writes
+        // ender boxes into a real chest's ledger.
+        val usedPos = lastUsedBlockPos?.takeIf { tickCounter - lastUsedBlockTick <= USED_BLOCK_TTL }
+        openChestIsEnderChest = when {
+            usedPos != null ->
+                BuiltInRegistries.BLOCK.getKey(level.getBlockState(usedPos).block).toString() == "minecraft:ender_chest"
+            else -> {
+                // No recorded interaction (screen opened by a command, another
+                // player, etc). Fall back to the crosshair.
+                val hr = mc.hitResult
+                hr is BlockHitResult &&
+                    BuiltInRegistries.BLOCK.getKey(level.getBlockState(hr.blockPos).block).toString() == "minecraft:ender_chest"
+            }
         }
 
         if (openChestIsEnderChest) {
@@ -609,20 +643,21 @@ object WTFClient : ClientModInitializer {
         if (menu != null) {
             val fromContainer = getContainerBlockPos(menu, level)
             if (fromContainer != null) {
-                openChestPos = fromContainer.first
-                log("handleChestScreen: container at ${blockLocation(fromContainer.first, level)} (from BE)")
+                // Canonicalize here too. Double chests reach the client as a
+                // CompoundContainer and always fall through to the branch below,
+                // so today this only ever sees single chests - but the invariant
+                // "openChestPos is canonical" should hold on both paths, not one.
+                openChestPos = canonicalChestPos(fromContainer.first, level)
+                log("handleChestScreen: container at ${blockLocation(openChestPos!!, level)} (from BE)")
             }
         }
 
-        // Fallback: use hit result if container lookup didn't find anything
+        // Fallback: the block the player actually clicked, else the crosshair.
         if (openChestPos == null) {
-            val hr = mc.hitResult
-            if (hr is net.minecraft.world.phys.BlockHitResult) {
-                val pos = hr.blockPos
-                if (level.getBlockEntity(pos) is BaseContainerBlockEntity) {
-                    openChestPos = canonicalChestPos(pos, level)
-                    log("handleChestScreen: container at ${blockLocation(openChestPos!!, level)} (from hitResult)")
-                }
+            val pos = usedPos ?: (mc.hitResult as? BlockHitResult)?.blockPos
+            if (pos != null && level.getBlockEntity(pos) is BaseContainerBlockEntity) {
+                openChestPos = canonicalChestPos(pos, level)
+                log("handleChestScreen: container at ${blockLocation(openChestPos!!, level)} (from ${if (usedPos != null) "use" else "hitResult"})")
             }
         }
         }
@@ -718,16 +753,24 @@ object WTFClient : ClientModInitializer {
             val hash = fingerprintFromItem(stack) ?: continue
             val hasCustomName = stack.has(DataComponents.CUSTOM_NAME)
             val name = stack.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
-            val persistedHint = persistedChestLedger[chestLoc]?.get(pos)
-            val uuid = ShulkerIdentityResolver.resolveTrackedChestStack(trackedShulkers, hash, name, type, hasCustomName, claimed,
-                    genericEmptyHash = genericEmptyHash(type),
-                    preferHint = persistedHint, slotIndex = slot.index)
-                ?: persistedHint?.takeIf {
-                    it in trackedShulkers && it !in claimed &&
-                        ShulkerIdentityResolver.ledgerEntryMatchesStack(trackedShulkers[it]!!, name, type, hasCustomName)
-                }
-                ?: ShulkerIdentityResolver.resolveBySlotIndex(trackedShulkers, chestState, slot.index, type, name, hasCustomName, claimed)
-                ?: continue
+            val persistedHint = persistedChestLedger[chestLoc]?.get(pos)?.takeIf {
+                it in trackedShulkers && it !in claimed &&
+                    ShulkerIdentityResolver.ledgerEntryMatchesStack(trackedShulkers[it]!!, name, type, hasCustomName)
+            }
+            val uuid = ShulkerIdentityResolver.resolveChestSlot(
+                trackedShulkers,
+                stampUUID = null,   // stamped slots returned above
+                ledgerHint = null,  // slots already in slotLedger were skipped above
+                persistedHint = persistedHint,
+                chestState = chestState,
+                slotIndex = slot.index,
+                stackHash = hash,
+                stackName = name,
+                stackType = type,
+                hasCustomName = hasCustomName,
+                claimed = claimed,
+                genericEmptyHash = genericEmptyHash(type)
+            ) ?: continue
             slotLedger[pos] = uuid
             claimed.add(uuid)
             injectItemUUID(stack, uuid)
@@ -832,13 +875,20 @@ object WTFClient : ClientModInitializer {
                 stripItemUUID(stack)
                 log("chest resolve: stamp ${stackUUID.take(8)} also held elsewhere, split at $posKey")
             }
-            val matchedUUID = stackUUID?.takeIf { it in trackedShulkers && it !in shulkersInChest }
-                ?: ledgerUUID
-                ?: persistedUUID
-                ?: ShulkerIdentityResolver.resolveBySlotIndex(trackedShulkers, chestState, slot.index, stackType, stackName, hasCustomName, shulkersInChest)
-                ?: ShulkerIdentityResolver.resolveTrackedChestStack(trackedShulkers, stackHash, stackName, stackType, hasCustomName, shulkersInChest,
-                    genericEmptyHash = genericEmptyHash(stackType),
-                    preferHint = persistedChestLedger[chestLoc]?.get(posKey), slotIndex = slot.index)
+            val matchedUUID = ShulkerIdentityResolver.resolveChestSlot(
+                trackedShulkers,
+                stampUUID = stackUUID,
+                ledgerHint = ledgerUUID,
+                persistedHint = persistedUUID,
+                chestState = chestState,
+                slotIndex = slot.index,
+                stackHash = stackHash,
+                stackName = stackName,
+                stackType = stackType,
+                hasCustomName = hasCustomName,
+                claimed = shulkersInChest,
+                genericEmptyHash = genericEmptyHash(stackType)
+            )
             if (matchedUUID != null) {
                 shulkersInChest.add(matchedUUID)
                 resolved.add(item to matchedUUID)
@@ -1778,6 +1828,11 @@ object WTFClient : ClientModInitializer {
                 }
             }
 
+            if (dupStampPending) {
+                dupStampPending = false
+                dedupeOpenContainerStamps(player)
+            }
+
             if (scanQueued) {
                 if (throttleTicks > 0 || postJoinGraceTicks > 0) {
                     if (throttleTicks > 0) throttleTicks--
@@ -1845,6 +1900,15 @@ object WTFClient : ClientModInitializer {
                     )
                 )
             )
+        }
+
+        // Record the block at interaction time, not at screen-open time.
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register { _, world, _, hit ->
+            if (world.isClientSide) {
+                lastUsedBlockPos = hit.blockPos
+                lastUsedBlockTick = tickCounter
+            }
+            net.minecraft.world.InteractionResult.PASS
         }
 
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
@@ -2023,6 +2087,27 @@ object WTFClient : ClientModInitializer {
 
     fun isMarkerIconNone(): Boolean = markerIcon == "none"
 
+    // Repairs what render can only detect: one wtf:uuid stamped on several
+    // stacks in the open container. First slot holding it keeps the stamp,
+    // the rest are stripped and a rescan re-identifies them against their own
+    // tracked entries. Runs at most once per tick, so the repair cost no longer
+    // scales with frame rate.
+    private fun dedupeOpenContainerStamps(player: Player) {
+        val menu = player.containerMenu ?: return
+        val seen = mutableSetOf<String>()
+        var stripped = 0
+        for (slot in menu.slots) {
+            val stack = slot.item
+            if (stack.isEmpty || !isShulkerItem(stack)) continue
+            val stampUUID = getItemUUID(stack) ?: continue
+            if (seen.add(stampUUID)) continue
+            stripItemUUID(stack)
+            stripped++
+            log("dedupe: slot=${slot.index} uuid=${stampUUID.take(8)} duplicate stamp stripped")
+        }
+        if (stripped > 0) scanQueued = true
+    }
+
     private fun renderHappyMarkers(screen: Screen, graphics: GuiGraphicsExtractor) {
         if (markerIcon == "none") return
         val container = screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*> ?: return
@@ -2044,17 +2129,12 @@ object WTFClient : ClientModInitializer {
                 // Hiding the icon alone leaves the literal duplicate stamp in
                 // place - the surplus stack and the "real" owner both still
                 // point at the SAME tracked entry, so toggling either one
-                // toggles both forever. Strip the stamp off the surplus stack
-                // here and queue a rescan so it gets re-identified to its own
-                // distinct tracked entry (if one exists) instead of just
-                // staying invisible-but-still-shared.
-                if (stampUUID != null) {
-                    stripItemUUID(stack)
-                    scanQueued = true
-                    log("render: slot=${slot.index} uuid=${uuid.take(8)} duplicate stamp stripped, queued rescan")
-                } else if (debugVerbose) {
-                    log("render: slot=${slot.index} uuid=${uuid.take(8)} SKIPPED (duplicate this frame, ledger-only)")
-                }
+                // toggles both forever. The fix is to strip the surplus stamp,
+                // but render runs at frame rate: doing it here made the
+                // strip -> rescan -> re-stamp -> strip loop run as fast as the
+                // GPU could go. Just flag it; the tick handler owns the repair.
+                if (stampUUID != null) dupStampPending = true
+                else if (debugVerbose) log("render: slot=${slot.index} uuid=${uuid.take(8)} SKIPPED (duplicate this frame, ledger-only)")
                 continue
             }
             val x = accessor.leftPos + slot.x
@@ -2899,6 +2979,8 @@ object WTFClient : ClientModInitializer {
         openShulkerKey = null
         openChestPos = null
         openChestInvSnapshot = null
+        lastUsedBlockPos = null
+        lastUsedBlockTick = Int.MIN_VALUE
         openChestIsEnderChest = false
         openChestScreenTick = 0
         prevInvShulkerCount = 0

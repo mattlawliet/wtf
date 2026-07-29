@@ -170,4 +170,92 @@ class ShulkerIdentityResolverTest {
         val map = tracked(entry("a", state = "gone", hash = "h"))
         assertNull(resolve(map, "h"))
     }
+
+    // --- resolveChestSlot: the shared ladder ---------------------------------
+
+    private fun ladder(
+        map: Map<String, WTFClient.ShulkerState>,
+        stamp: String? = null,
+        ledgerHint: String? = null,
+        persistedHint: String? = null,
+        slotIndex: Int = -1,
+        hash: String = "",
+        claimed: Set<String> = emptySet()
+    ) = ShulkerIdentityResolver.resolveChestSlot(
+        map,
+        stampUUID = stamp,
+        ledgerHint = ledgerHint,
+        persistedHint = persistedHint,
+        chestState = "chest",
+        slotIndex = slotIndex,
+        stackHash = hash,
+        stackName = "Shulker Box",
+        stackType = "minecraft:shulker_box",
+        hasCustomName = false,
+        claimed = claimed,
+        genericEmptyHash = EMPTY_HASH
+    )
+
+    @Test
+    fun `stamp outranks every other signal`() {
+        val map = tracked(
+            entry("stamped"),
+            entry("ledger"),
+            entry("persisted"),
+            entry("slot", state = "chest", slotIndex = 3, name = "Shulker Box"),
+            entry("hashed", hash = "h")
+        )
+        assertEquals("stamped", ladder(map, stamp = "stamped", ledgerHint = "ledger", persistedHint = "persisted", slotIndex = 3, hash = "h"))
+    }
+
+    @Test
+    fun `session ledger outranks persisted ledger`() {
+        val map = tracked(entry("ledger"), entry("persisted"))
+        assertEquals("ledger", ladder(map, ledgerHint = "ledger", persistedHint = "persisted"))
+    }
+
+    // This is the ordering disagreement the two chest paths used to have: the
+    // open path ran the hash match first and the close path ran slot first.
+    @Test
+    fun `slot continuity outranks the content hash`() {
+        val map = tracked(
+            entry("slot", state = "chest", slotIndex = 3, name = "Shulker Box"),
+            entry("hashed", hash = "h")
+        )
+        assertEquals("slot", ladder(map, slotIndex = 3, hash = "h"))
+    }
+
+    @Test
+    fun `persisted hint outranks slot continuity`() {
+        val map = tracked(
+            entry("persisted"),
+            entry("slot", state = "chest", slotIndex = 3, name = "Shulker Box")
+        )
+        assertEquals("persisted", ladder(map, persistedHint = "persisted", slotIndex = 3))
+    }
+
+    @Test
+    fun `hash is still used when nothing stronger applies`() {
+        val map = tracked(entry("hashed", hash = "h"))
+        assertEquals("hashed", ladder(map, hash = "h"))
+    }
+
+    @Test
+    fun `a stamp naming an untracked box falls through to the rest of the ladder`() {
+        val map = tracked(entry("hashed", hash = "h"))
+        assertEquals("hashed", ladder(map, stamp = "ghost", hash = "h"))
+    }
+
+    @Test
+    fun `a stamp for an already-claimed identity is not honoured`() {
+        // Claimed means another slot in this same pass already owns it - handing
+        // it out twice makes two markers fight over one entry.
+        val map = tracked(entry("dup", hash = "h"))
+        assertNull(ladder(map, stamp = "dup", hash = "h", claimed = setOf("dup")))
+    }
+
+    @Test
+    fun `nothing resolves when no signal applies`() {
+        assertNull(ladder(tracked(entry("a", hash = "other"))))
+    }
 }
