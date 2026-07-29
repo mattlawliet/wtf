@@ -720,6 +720,7 @@ object WTFClient : ClientModInitializer {
             val name = stack.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
             val persistedHint = persistedChestLedger[chestLoc]?.get(pos)
             val uuid = ShulkerIdentityResolver.resolveTrackedChestStack(trackedShulkers, hash, name, type, hasCustomName, claimed,
+                    genericEmptyHash = genericEmptyHash(type),
                     preferHint = persistedHint, slotIndex = slot.index)
                 ?: persistedHint?.takeIf {
                     it in trackedShulkers && it !in claimed &&
@@ -836,6 +837,7 @@ object WTFClient : ClientModInitializer {
                 ?: persistedUUID
                 ?: ShulkerIdentityResolver.resolveBySlotIndex(trackedShulkers, chestState, slot.index, stackType, stackName, hasCustomName, shulkersInChest)
                 ?: ShulkerIdentityResolver.resolveTrackedChestStack(trackedShulkers, stackHash, stackName, stackType, hasCustomName, shulkersInChest,
+                    genericEmptyHash = genericEmptyHash(stackType),
                     preferHint = persistedChestLedger[chestLoc]?.get(posKey), slotIndex = slot.index)
             if (matchedUUID != null) {
                 shulkersInChest.add(matchedUUID)

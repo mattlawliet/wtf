@@ -6,7 +6,8 @@ package dev.matt.wtf.client
 // "which signal wins", which is why every container/event type (ender chest
 // strip, server resync, hopper extraction) needed its own bugfix for what was
 // really one underlying problem. See memory: wtf-shulker-identity-model.
-internal object ShulkerIdentityResolver {
+// Not `internal`: the unit tests compile as a separate module.
+object ShulkerIdentityResolver {
 
     // True when a tracked entry plausibly IS this stack - used to validate a
     // ledger/persisted slot->uuid mapping before trusting it. A box that left
@@ -33,6 +34,9 @@ internal object ShulkerIdentityResolver {
         return true
     }
 
+    // genericEmptyHash: the fingerprint an *empty* box of this type produces.
+    // Passed in rather than computed here so this object stays free of any
+    // Minecraft runtime dependency and can be unit-tested against plain maps.
     fun resolveTrackedChestStack(
         trackedShulkers: Map<String, WTFClient.ShulkerState>,
         stackHash: String,
@@ -40,6 +44,7 @@ internal object ShulkerIdentityResolver {
         stackType: String,
         hasCustomName: Boolean,
         alreadyResolved: Set<String>,
+        genericEmptyHash: String,
         preferHint: String? = null,
         slotIndex: Int = -1
     ): String? {
@@ -66,7 +71,7 @@ internal object ShulkerIdentityResolver {
         fun slotEligible(c: WTFClient.ShulkerState): Boolean =
             slotIndex < 0 || c.slotIndex < 0 || c.slotIndex == slotIndex
 
-        if (stackHash.isNotEmpty() && stackHash != WTFClient.genericEmptyHash(stackType)) {
+        if (stackHash.isNotEmpty() && stackHash != genericEmptyHash) {
             val hashMatches = trackedShulkers.values.filter {
                 it.uuid !in alreadyResolved &&
                     it.type == stackType &&

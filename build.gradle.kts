@@ -30,6 +30,21 @@ loom {
 	}
 }
 
+// ShulkerIdentityResolver is pure (maps in, uuid out), so its tests run on a
+// plain JVM - no Minecraft bootstrap. Wire the client source set onto the test
+// classpath so they can see it.
+sourceSets {
+	test {
+		compileClasspath += sourceSets["client"].output + sourceSets["client"].compileClasspath
+		runtimeClasspath += sourceSets["client"].output + sourceSets["client"].runtimeClasspath
+	}
+}
+
+tasks.test {
+	useJUnitPlatform()
+	testLogging { events("failed") }
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft("com.mojang:minecraft:${providers.gradleProperty("minecraft_version").get()}")
@@ -38,6 +53,8 @@ dependencies {
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation("net.fabricmc.fabric-api:fabric-api:${providers.gradleProperty("fabric_api_version").get()}")
 	implementation("net.fabricmc:fabric-language-kotlin:${providers.gradleProperty("fabric_kotlin_version").get()}")
+
+	testImplementation(kotlin("test"))
 
 	// Sodium has no 26.2 build yet; re-enable when one ships.
 	// modRuntimeOnly("maven.modrinth:sodium:mc26.2-fabric")
