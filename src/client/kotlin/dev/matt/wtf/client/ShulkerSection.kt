@@ -49,10 +49,6 @@ class ShulkerSection(
         scrollOffset = (scrollOffset + delta).coerceIn(0, maxScroll)
     }
 
-    fun resetScroll() {
-        scrollOffset = 0
-    }
-
     fun renderHeader(graphics: GuiGraphicsExtractor, font: Font, x: Int, y: Int, width: Int) {
         val headerColor = when (type) {
             ShulkerSectionType.BLOCK -> 0xFFFFAA00.toInt()

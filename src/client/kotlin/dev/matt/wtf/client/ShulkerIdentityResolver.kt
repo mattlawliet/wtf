@@ -14,7 +14,6 @@ internal object ShulkerIdentityResolver {
     // (different) box in that slot inherits the old identity.
     fun ledgerEntryMatchesStack(
         entry: WTFClient.ShulkerState,
-        stackHash: String,
         stackName: String,
         stackType: String,
         hasCustomName: Boolean
@@ -108,39 +107,9 @@ internal object ShulkerIdentityResolver {
                 it.state == chestState &&
                 it.slotIndex == slotIndex &&
                 it.type == stackType &&
-                ledgerEntryMatchesStack(it, "", stackName, stackType, hasCustomName)
+                ledgerEntryMatchesStack(it, stackName, stackType, hasCustomName)
         } ?: return null
         WTFClient.log("chest resolve: slot-matched $stackName ($chestState s$slotIndex) -> ${match.uuid}")
         return match.uuid
-    }
-
-    // Unnamed shulker boxes carry no identifying NBT, and a server resync
-    // (e.g. rejoining after a restart) can wipe wtf:uuid and/or perturb
-    // content-hash fingerprints (CUSTOM_DATA on nested boxes, etc). When
-    // none of that resolves a slot, re-link to the one previously-tracked
-    // entry for this chest of matching type — BUT only when there is exactly
-    // one such candidate. If there are two or more same-type unnamed boxes
-    // and only one candidate remains, picking randomly would swap identities
-    // across restarts; instead do nothing and let the persisted slot ledger
-    // accumulate correct mappings over time via manual opens.
-    fun resolveOrphanedChestSlot(
-        trackedShulkers: Map<String, WTFClient.ShulkerState>,
-        stackType: String,
-        hasCustomName: Boolean,
-        chestState: String,
-        coordStr: String,
-        dimStr: String,
-        alreadyResolved: Set<String>
-    ): String? {
-        if (hasCustomName) return null
-        val candidates = trackedShulkers.values.filter {
-            it.uuid !in alreadyResolved &&
-                it.type == stackType &&
-                it.state == chestState &&
-                it.coords == coordStr &&
-                it.dim == dimStr
-        }
-        if (candidates.size != 1) return null
-        return candidates[0].uuid.also { WTFClient.log("chest resolve: orphan-slot re-linked unnamed $stackType to tracked UUID $it (unambiguous)") }
     }
 }

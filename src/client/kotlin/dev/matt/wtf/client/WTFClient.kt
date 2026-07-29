@@ -16,7 +16,6 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents
 import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.fabricmc.fabric.api.event.client.player.ClientPlayerBlockBreakEvents
-import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
@@ -116,8 +115,10 @@ object WTFClient : ClientModInitializer {
     private var markerIcon: String = markerIcons[0]
     private var markerColorIdx: Int = 0
     private var currentWorldId: String? = null
-    private var nextSerial = 1
-    private var debugMode = false
+    // Debug jars ship a /wtf_debug.flag marker resource (see build.gradle.kts
+    // debugJar); its presence turns logging on from the first tick. Normal jars
+    // start off and rely on /wtf debug.
+    private var debugMode = WTFClient::class.java.getResource("/wtf_debug.flag") != null
     private var debugVerbose = false
     private var logWriter: PrintWriter? = null
     private var logBytesWritten = 0
@@ -269,6 +270,10 @@ object WTFClient : ClientModInitializer {
                 entry.from = from
                 transitOrder.remove(entry.uuid)
                 transitOrder.addLast(entry.uuid)
+                // Only the most recent moves are ever useful as scan hints, and
+                // performInventoryScan walks this deque per stack - unbounded it
+                // grows for the whole session.
+                while (transitOrder.size > MAX_TRANSIT_SPARE) transitOrder.removeFirst()
                 log("transition: ${entry.name} (${entry.uuid.take(8)}) → inv from=$from")
                 if (entry.happy) notify("§7→ §ainv§f §7(${entry.name})§f")
                 // Refresh contentHash from inventory so ENTITY_LOAD can match on Q-drop.
@@ -718,7 +723,7 @@ object WTFClient : ClientModInitializer {
                     preferHint = persistedHint, slotIndex = slot.index)
                 ?: persistedHint?.takeIf {
                     it in trackedShulkers && it !in claimed &&
-                        ShulkerIdentityResolver.ledgerEntryMatchesStack(trackedShulkers[it]!!, hash, name, type, hasCustomName)
+                        ShulkerIdentityResolver.ledgerEntryMatchesStack(trackedShulkers[it]!!, name, type, hasCustomName)
                 }
                 ?: ShulkerIdentityResolver.resolveBySlotIndex(trackedShulkers, chestState, slot.index, type, name, hasCustomName, claimed)
                 ?: continue
@@ -809,7 +814,7 @@ object WTFClient : ClientModInitializer {
             fun validateLedger(uuid: String?): String? {
                 val u = uuid?.takeIf { it in trackedShulkers && it !in shulkersInChest } ?: return null
                 val entry = trackedShulkers[u] ?: return null
-                if (ShulkerIdentityResolver.ledgerEntryMatchesStack(entry, stackHash, stackName, stackType, hasCustomName)) return u
+                if (ShulkerIdentityResolver.ledgerEntryMatchesStack(entry, stackName, stackType, hasCustomName)) return u
                 log("chest resolve: evicting stale ledger $posKey -> ${u.take(8)} (stack mismatch)")
                 if (slotLedger[posKey] == u) slotLedger.remove(posKey)
                 persistedChestLedger[chestLoc]?.let { if (it[posKey] == u) it.remove(posKey) }
@@ -841,32 +846,26 @@ object WTFClient : ClientModInitializer {
         }
 
         for (item in pending) {
-            val orphanUUID: String? = null
-            val uuid = if (orphanUUID != null) {
-                orphanUUID
-            } else {
-                // Assign UUID to untracked shulker found in chest
-                val newUuid = ensureItemUUID(item.stack)
-                // Create a tracking entry if not already tracked (discovered in chest)
-                if (newUuid !in trackedShulkers) {
-                    trackedShulkers[newUuid] = ShulkerState(
-                        uuid = newUuid,
-                        state = chestState,
-                        dim = dimStr,
-                        coords = coordStr,
-                        slotIndex = item.slot.index,
-                        firstSeen = System.currentTimeMillis(),
-                        last_update_time = System.currentTimeMillis().toString(),
-                        name = item.stackName,
-                        happy = false,
-                        contentHash = item.stackHash,
-                        from = "chest:new_discovery",
-                        type = item.stackType,
-                        cachedContents = serializeShulkerContents(item.stack)
-                    )
-                    log("handleChestClosed: new untracked shulker discovered in chest at $chestLoc, uuid=$newUuid name=${item.stackName}")
-                }
-                newUuid
+            // Assign UUID to untracked shulker found in chest
+            val uuid = ensureItemUUID(item.stack)
+            // Create a tracking entry if not already tracked (discovered in chest)
+            if (uuid !in trackedShulkers) {
+                trackedShulkers[uuid] = ShulkerState(
+                    uuid = uuid,
+                    state = chestState,
+                    dim = dimStr,
+                    coords = coordStr,
+                    slotIndex = item.slot.index,
+                    firstSeen = System.currentTimeMillis(),
+                    last_update_time = System.currentTimeMillis().toString(),
+                    name = item.stackName,
+                    happy = false,
+                    contentHash = item.stackHash,
+                    from = "chest:new_discovery",
+                    type = item.stackType,
+                    cachedContents = serializeShulkerContents(item.stack)
+                )
+                log("handleChestClosed: new untracked shulker discovered in chest at $chestLoc, uuid=$uuid name=${item.stackName}")
             }
             shulkersInChest.add(uuid)
             resolved.add(item to uuid)
@@ -1001,15 +1000,8 @@ object WTFClient : ClientModInitializer {
         save()
     }
 
-    // Unnamed shulker boxes carry no identifying NBT, and a server resync
-    // (e.g. rejoining after a restart) can wipe wtf:uuid and/or perturb
-    // content-hash fingerprints (CUSTOM_DATA on nested boxes, etc). When
-    // none of that resolves a slot, re-link to the one previously-tracked
-    // entry for this chest of matching type — BUT only when there is exactly
-    // one such candidate. If there are two or more same-type unnamed boxes
-    // and only one candidate remains, picking randomly would swap identities
-    // across restarts; instead do nothing and let the persisted slot ledger
-    // accumulate correct mappings over time via manual opens.
+    // Locates the live inventory stack backing a tracked entry, so callers can
+    // re-stamp or read it. Slot ledger first, then content heuristics.
     private fun findInventoryStackForEntry(
         entry: ShulkerState,
         menu: net.minecraft.world.inventory.AbstractContainerMenu,
@@ -1138,8 +1130,8 @@ object WTFClient : ClientModInitializer {
 
     data class ShulkerSave(
         val tracked_shulkers: Map<String, ShulkerState> = emptyMap(),
-        val version: Int = 15,
-        val nextSerial: Int = 1,
+        // 0 means "field absent" - saves written before versioning existed.
+        val version: Int = 0,
         val markerIcon: String? = null,
         val markerColorIdx: Int? = null,
         val chestSlotLedger: Map<String, Map<String, String>>? = null
@@ -1911,21 +1903,13 @@ object WTFClient : ClientModInitializer {
         }
 
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
-            // Stale target otherwise survives a server switch - if the new
-            // server's dimension id string happens to match (e.g. both
-            // "minecraft:overworld"), the compass/overlay point at a position
-            // that means nothing on this world, spinning at a nonsense angle.
-            locateTarget = null
+            // Everything world-scoped goes through resetWorldState(). Leaving any
+            // of it populated leaks one server's identities into the next - e.g. a
+            // stale locateTarget whose dimension id happens to match makes the
+            // compass point at a position that means nothing on the new world.
+            resetWorldState()
             currentWorldId = null
-            trackedShulkers.clear()
-            nextSerial = 1
-            prevSelectedSlot = -1
-            prevHeldUUID = null
-            scanQueued = false
-            throttleTicks = 0
-            tickCounter = 0
-            transitOrder.clear()
-            pendingItemEntities.clear()
+            saveBlocked = false
             logWriter?.close()
             logWriter = null
             logBytesWritten = 0
@@ -2841,17 +2825,6 @@ object WTFClient : ClientModInitializer {
         return "${dim}:${pos.x}_${pos.y}_${pos.z}"
     }
 
-    private fun parseBlockLoc(loc: String): BlockPos? {
-        val lastColon = loc.lastIndexOf(':')
-        if (lastColon < 0) return null
-        val coords = loc.substring(lastColon + 1)
-        val parts = coords.split("_")
-        if (parts.size != 3) return null
-        val x = parts[0].toIntOrNull() ?: return null
-        val y = parts[1].toIntOrNull() ?: return null
-        val z = parts[2].toIntOrNull() ?: return null
-        return BlockPos(x, y, z)
-    }
 
     private fun parseVec3(coords: String): Triple<Double, Double, Double>? {
         val parts = coords.split(",")
@@ -2901,15 +2874,55 @@ object WTFClient : ClientModInitializer {
 
     private fun sanitize(s: String) = s.replace(Regex("[^a-zA-Z0-9_.-]"), "_")
 
-    private fun load() {
-        val id = getWorldId() ?: return
-        currentWorldId = id
+    // Every field below is per-world. Anything left populated across a server
+    // switch is a contamination bug: persistedChestLedger and slotLedger are
+    // keyed by strings ("minecraft:overworld:100_64_200", bare slot index) that
+    // collide freely between servers, and pendingDropEntities / locateTarget /
+    // openChestScreenTick hold *absolute* tick deadlines that never expire once
+    // tickCounter restarts at 0. One function so DISCONNECT and load() cannot
+    // drift apart.
+    private fun resetWorldState() {
+        trackedShulkers.clear()
+        transitOrder.clear()
+        pendingItemEntities.clear()
+        pendingDropEntities.clear()
+        itemVanishTicks.clear()
+        itemVanishInvCount.clear()
+        dropExpectations.clear()
+        persistedChestLedger.clear()
+        slotLedger.clear()
+        ledgerMenuId = Int.MIN_VALUE
+        clickPreSnapshot = null
+        locateTarget = null
+        openShulkerKey = null
+        openChestPos = null
+        openChestInvSnapshot = null
+        openChestIsEnderChest = false
+        openChestScreenTick = 0
+        prevInvShulkerCount = 0
         prevSelectedSlot = -1
         prevHeldUUID = null
         scanQueued = false
         throttleTicks = 0
-        postJoinGraceTicks = 100
+        hotbarHealTicks = 0
+        postJoinGraceTicks = 0
         tickCounter = 0
+    }
+
+    // Bumped whenever the on-disk shape changes; migrate() below is gated on it.
+    private const val SAVE_VERSION = 16
+
+    // Set when load() could not read an existing save. save() refuses to run
+    // while this is true, so a parse failure can never be laundered into an
+    // empty file that overwrites recoverable data.
+    private var saveBlocked = false
+
+    private fun load() {
+        val id = getWorldId() ?: return
+        resetWorldState()
+        currentWorldId = id
+        saveBlocked = false
+        postJoinGraceTicks = 100
         if (debugMode) {
             val logFile = getLogFile(id)
             logFile.parentFile.mkdirs()
@@ -2919,32 +2932,76 @@ object WTFClient : ClientModInitializer {
             log("--- debug logging started ---")
         }
         val file = getConfigFile(id)
-        if (!file.exists()) {
-            trackedShulkers.clear()
-            nextSerial = 1
+        val backup = File(file.parentFile, file.name + ".bak")
+        if (!file.exists() && !backup.exists()) return
+
+        val primary = if (file.exists()) readSave(file) else null
+        if (primary != null) {
+            applySave(primary)
             return
         }
-        try {
+        // Primary missing or unreadable. The backup is the previous good write,
+        // so losing it costs one session's changes instead of everything.
+        val fallback = if (backup.exists()) readSave(backup) else null
+        if (fallback != null) {
+            applySave(fallback)
+            warn("§eSave file was unreadable - recovered from backup.§f")
+            log("load: primary unreadable, recovered from ${backup.name}")
+            return
+        }
+        saveBlocked = true
+        resetWorldState()
+        warn("§cCould not read your WTF save (and no usable backup). Marks are hidden this session and nothing will be overwritten - see ${file.path}§f")
+        log("load: FAILED, saves blocked. primary=${file.exists()} backup=${backup.exists()}")
+    }
+
+    private fun readSave(file: File): ShulkerSave? {
+        return try {
             val json = file.readText()
             log("load: reading ${json.length} chars from ${file.name}")
-            val save = gson.fromJson(json, ShulkerSave::class.java)
-            trackedShulkers.clear()
-            trackedShulkers.putAll(save.tracked_shulkers)
-            // Backfill firstSeen for pre-v15 saves so the identity tiebreak has a
-            // stable order. Stagger by last_update_time when available so the
-            // relative age ordering is preserved rather than collapsed to a tie.
+            gson.fromJson(json, ShulkerSave::class.java)
+        } catch (e: Exception) {
+            log("load: ${file.name} unreadable: $e")
+            null
+        }
+    }
+
+    private fun applySave(save: ShulkerSave) {
+        trackedShulkers.putAll(save.tracked_shulkers)
+        migrate(save.version)
+        markerIcon = save.markerIcon?.takeIf { it in markerIcons } ?: markerIcons[0]
+        markerColorIdx = save.markerColorIdx?.takeIf { it in markerColorOptions.indices } ?: 0
+        save.chestSlotLedger?.forEach { (loc, slots) -> persistedChestLedger[loc] = slots.toMutableMap() }
+        val totalCached = save.tracked_shulkers.values.count { it.cachedContents != null }
+        log("load: loaded tracked_shulkers=${save.tracked_shulkers.size}, cachedContents=$totalCached, version=${save.version}")
+    }
+
+    // Version-gated fixups applied to trackedShulkers after a load. Add a branch
+    // here (and bump SAVE_VERSION) whenever the persisted shape changes.
+    private fun migrate(from: Int) {
+        if (from >= SAVE_VERSION) return
+        if (from < 15) {
+            // Backfill firstSeen so the identity tiebreak has a stable order.
+            // Stagger by last_update_time when available so the relative age
+            // ordering is preserved rather than collapsed to a tie.
             trackedShulkers.values.filter { it.firstSeen == 0L }.forEach {
                 it.firstSeen = it.last_update_time.toLongOrNull() ?: 1L
             }
-            nextSerial = save.nextSerial
-            markerIcon = save.markerIcon?.takeIf { it in markerIcons } ?: markerIcons[0]
-            markerColorIdx = save.markerColorIdx?.takeIf { it in markerColorOptions.indices } ?: 0
-            persistedChestLedger.clear()
-            save.chestSlotLedger?.forEach { (loc, slots) -> persistedChestLedger[loc] = slots.toMutableMap() }
-            val totalCached = save.tracked_shulkers.values.count { it.cachedContents != null }
-            log("load: loaded tracked_shulkers=${save.tracked_shulkers.size}, cachedContents=$totalCached")
-        } catch (e: Exception) { 
-            log("load failed: $e")
+        }
+        // v16 dropped the unused `nextSerial` field. Gson ignores it on read, so
+        // no data fixup is needed - the bump exists to record the shape change.
+        log("migrate: save v$from -> v$SAVE_VERSION")
+    }
+
+    // Chat is the only channel a normal (non-debug) user ever sees. log() alone
+    // is a no-op for them, which is how a corrupt save used to vanish silently.
+    private fun warn(msg: String) {
+        try {
+            Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(
+                Component.literal("§7[§fWTF§f] $msg")
+            )
+        } catch (e: Exception) {
+            log("warn: could not reach chat: $e")
         }
     }
 
@@ -3297,6 +3354,7 @@ object WTFClient : ClientModInitializer {
 
     private fun save() {
         val id = currentWorldId ?: return
+        if (saveBlocked) return
         val file = getConfigFile(id)
         file.parentFile.mkdirs()
 
@@ -3312,15 +3370,44 @@ object WTFClient : ClientModInitializer {
         }.filterValues { it.isNotEmpty() }
 
         val json = gson.toJson(ShulkerSave(
-            version = 15,
-            nextSerial = nextSerial,
+            version = SAVE_VERSION,
             tracked_shulkers = happyShulkers,
             markerIcon = markerIcon,
             markerColorIdx = markerColorIdx,
             chestSlotLedger = prunedLedger
         ))
         log("save: tracked_shulkers=${happyShulkers.size}, cachedContents=$totalCached (${totalBytes}B), json=${json.length} chars")
-        file.writeText(json)
+        writeAtomically(file, json)
+    }
+
+    // save() runs from ~20 call sites including per-tick sweeps, so a plain
+    // writeText() leaves a truncated file behind on any crash mid-write - and a
+    // truncated file is exactly what load() cannot parse. Write a temp file,
+    // rotate the current one to .bak, then move the temp into place.
+    private fun writeAtomically(file: File, json: String) {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        val backup = File(file.parentFile, file.name + ".bak")
+        try {
+            tmp.writeText(json)
+            if (file.exists()) {
+                java.nio.file.Files.move(
+                    file.toPath(), backup.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+            java.nio.file.Files.move(
+                tmp.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (e: Exception) {
+            // Don't leave a half-written temp lying around, and say so out loud -
+            // a silently failing save is how you find out at the next login.
+            tmp.delete()
+            saveBlocked = true
+            warn("§cCould not write your WTF save: $e§f")
+            log("save: FAILED, saves blocked: $e")
+        }
     }
 }
 
@@ -3364,24 +3451,6 @@ internal fun keyToLabel(key: String): String {
     return key
 }
 
-internal fun keyToIndex(key: String): Int? {
-    if (key == "craft:output") return 0
-    if (key.startsWith("craft:input:")) return key.substringAfterLast(":").toIntOrNull()
-    if (key.startsWith("armor:")) {
-        return when(key.substringAfter(":")) {
-            "helmet" -> 5
-            "chestplate" -> 6
-            "leggings" -> 7
-            "boots" -> 8
-            else -> null
-        }
-    }
-    if (key.startsWith("inv:")) return key.substringAfter(":").toIntOrNull()?.let { it + 9 - 1 }
-    if (key.startsWith("hotbar:")) return key.substringAfter(":").toIntOrNull()?.let { it + 36 - 1 }
-    if (key == "offhand") return 45
-    if (key.startsWith("slot:")) return key.substringAfter(":").toIntOrNull()
-    return key.toIntOrNull() // Backwards compatibility for old saves
-}
 
 internal fun slotLabel(loc: String): String {
     return keyToLabel(loc)

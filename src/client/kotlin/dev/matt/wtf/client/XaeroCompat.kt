@@ -12,37 +12,6 @@ object XaeroCompat {
 
     fun isPresent(): Boolean = present
 
-    // Mirrors xaero.hud.minimap.controls.key.function.TemporaryWaypointFunction's
-    // own onPress() call chain: BuiltInHudModules.MINIMAP -> current
-    // MinimapSession -> WaypointSession -> TemporaryWaypointHandler, fed the
-    // session's current MinimapWorld.
-    fun addTemporaryWaypoint(x: Int, y: Int, z: Int): Boolean {
-        if (!present) return false
-        return try {
-            val builtInClass = Class.forName("xaero.hud.minimap.BuiltInHudModules")
-            val hudModule = builtInClass.getField("MINIMAP").get(null)
-            val session = hudModule.javaClass.getMethod("getCurrentSession").invoke(hudModule) ?: return false
-
-            val getWaypointSession = session.javaClass.getMethod("getWaypointSession")
-            val waypointSession = getWaypointSession.invoke(session)
-            val handler = waypointSession.javaClass.getMethod("getTemporaryHandler").invoke(waypointSession)
-
-            val getWorldManager = session.javaClass.getMethod("getWorldManager")
-            val worldManager = getWorldManager.invoke(session)
-            val world = worldManager.javaClass.getMethod("getCurrentWorld").invoke(worldManager) ?: return false
-
-            val worldClass = Class.forName("xaero.hud.minimap.world.MinimapWorld")
-            val createTemporaryWaypoint = handler.javaClass.getMethod(
-                "createTemporaryWaypoint", worldClass, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
-            )
-            createTemporaryWaypoint.invoke(handler, world, x, y, z)
-            true
-        } catch (e: Exception) {
-            WTFClient.log("XaeroCompat.addTemporaryWaypoint failed: $e")
-            false
-        }
-    }
-
     // ChatFormatting-style 16-color palette Xaero's Waypoint uses - not dye
     // colors, so map the shulker box's dye color down to the closest one.
     private val dyeToWaypointColor = mapOf(
@@ -61,11 +30,10 @@ object XaeroCompat {
         return dyeToWaypointColor[dye] ?: "PURPLE"
     }
 
-    // Same call chain as addTemporaryWaypoint, but builds the Waypoint
-    // ourselves (mirroring TemporaryWaypointHandler's internals - construct,
-    // scale x/z by the dimension's coordinate scale, add to the world's
-    // current WaypointSet) so name/initials/color can be set, which the
-    // public createTemporaryWaypoint API doesn't expose.
+    // Mirrors TemporaryWaypointHandler's internals (BuiltInHudModules.MINIMAP ->
+    // current MinimapSession -> MinimapWorld -> its current WaypointSet) rather
+    // than calling the public createTemporaryWaypoint, because that API doesn't
+    // expose name/initials/color.
     //
     // targetDim: dimension the box actually lives in (e.g. "minecraft:the_nether").
     // When it differs from the dimension currently loaded client-side, the
@@ -107,9 +75,6 @@ object XaeroCompat {
             // Waypoint goes straight into the target dimension's own
             // MinimapWorld, in that dimension's native local coords - same
             // as if placed while standing there, no scale conversion needed.
-            val scaledX = x
-            val scaledZ = z
-
             val colorClass = Class.forName("xaero.hud.minimap.waypoint.WaypointColor")
             val color = colorClass.getField(colorName).get(null)
             val purposeClass = Class.forName("xaero.hud.minimap.waypoint.WaypointPurpose")
@@ -121,7 +86,7 @@ object XaeroCompat {
                 String::class.java, String::class.java, colorClass, purposeClass,
                 Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType
             )
-            val waypoint = ctor.newInstance(scaledX, y, scaledZ, name, initials, color, purpose, true, true)
+            val waypoint = ctor.newInstance(x, y, z, name, initials, color, purpose, true, true)
 
             val waypointSet = worldClass.getMethod("getCurrentWaypointSet").invoke(world)
             waypointSet.javaClass.getMethod("add", waypointClass).invoke(waypointSet, waypoint)
