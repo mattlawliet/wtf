@@ -45,6 +45,7 @@ replay_*.log
 /releases/
 /.understand-anything/
 .ponytail-audit-*.md
+ARCHITECTURE-REVIEW-*.md
 /graphify-out/
 /.antigravitycli/
 .env
