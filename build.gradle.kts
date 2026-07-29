@@ -102,9 +102,6 @@ tasks.jar {
 // WTFClient looks up on the classpath to default debugMode = true (see
 // WTFClient.debugMode). Produces "<name>-<version>_debug.jar" next to the
 // normal jar.
-//
-// Sources from remapJar, not jar: `jar` is loom's dev-mapped output and would
-// crash on a real client.
 val debugMarkerDir = layout.buildDirectory.dir("wtf-debug-marker")
 
 val generateDebugMarker = tasks.register("generateDebugMarker") {
@@ -118,8 +115,8 @@ val generateDebugMarker = tasks.register("generateDebugMarker") {
 
 val debugJar = tasks.register<Jar>("debugJar") {
 	group = "build"
-	dependsOn("remapJar", generateDebugMarker)
-	from(zipTree({ tasks.named("remapJar").get().outputs.files.singleFile }))
+	dependsOn("jar", generateDebugMarker)
+	from(zipTree({ tasks.named("jar").get().outputs.files.singleFile }))
 	from(debugMarkerDir)
 	archiveFileName.set("${project.name}-${version}_debug.jar")
 	destinationDirectory.set(layout.buildDirectory.dir("libs"))
