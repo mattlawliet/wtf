@@ -72,6 +72,9 @@ most of the potential pile.
 
 ## Not yet specified
 
+- **How much the mod may alter the items it tracks.** Sharpened into
+  [The stamp makes identical boxes different items](tickets/011-the-stamp-makes-identical-boxes-different-items.md),
+  which has to be decided together with 010 - they pull in opposite directions.
 - **Whether indistinguishable boxes are interchangeable.** Sharpened into
   [Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md), so
   what remains here is what follows from the answer: every layer that currently refuses to guess
