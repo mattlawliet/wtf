@@ -56,3 +56,33 @@ Open inside that:
 
 A decision on how much the mod is allowed to alter the items it tracks, and - if the answer is
 "less" - identical unmarked boxes moving together again in the dev client.
+
+## Decision 2026-09-15: option 1, enforced at the chokepoint
+
+Only marked boxes carry a stamp. `injectItemUUID` refuses to write one for an entry that is not
+`happy` and **strips** whatever it finds instead, so boxes stamped by earlier versions heal the
+first time a scan touches them. The slot keybind applies or removes the stamp after `happy` has
+flipped, so unmarking returns a box to the matchable pool. Enforced in the one function rather
+than at the twenty call sites.
+
+### Test plan
+
+Setup, pasted into chat:
+
+```
+/give @s minecraft:lime_shulker_box 3
+/give @s minecraft:purple_shulker_box[minecraft:container=[{slot:0,item:{id:"minecraft:cobblestone",count:16}}]] 3
+```
+
+| # | Do | Expect |
+|---|---|---|
+| 1 | Alt-click the three **empty lime** boxes into a chest | all three move (before: one) |
+| 2 | Alt-click the three **filled purple** boxes into a chest | all three move |
+| 3 | Mark **one** purple box, alt-click the group again | the two unmarked move, the marked one stays - the tradeoff, made visible |
+| 4 | Unmark it, alt-click again | all three move again - the strip works |
+| 5 | Marked box: into a chest, close, reopen, take it out | marker follows, list location correct |
+| 6 | Marked box: rename in an anvil | one record, new name, marker intact |
+| 7 | Relog with a marked box and two unmarked twins in the inventory | marker on the right box only |
+
+Churn check afterwards: `scan: new shulker discovered` should not keep appearing for boxes that
+have been sitting still, and `trackedShulkers=` should not climb every scan.

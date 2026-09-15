@@ -3590,7 +3590,30 @@ object WTFClient : ClientModInitializer {
         }
     }
 
+    // ONLY MARKED BOXES CARRY A STAMP.
+    //
+    // The stamp is a unique string written into the stack's custom_data, and
+    // client-side item matching compares the whole component patch: malilib uses
+    // ItemStack.isSameItemSameComponents, vanilla's double-click gather does the
+    // same. So a stamp makes two physically identical boxes into two different
+    // items, and itemscroller's move-matching moves one box where it should move
+    // three. That is a real cost paid by every box the mod has ever seen.
+    //
+    // A stamp buys three things: identity through a contents change (the
+    // fingerprint moves, the stamp does not), telling apart two identical boxes,
+    // and an exact lookup instead of a hash. None of those are worth anything for
+    // a box the player never marked - it has no marker, no row in the list and
+    // nothing to locate - so unmarked boxes now go unstamped and match each other
+    // like any other item. Marked boxes are unchanged.
+    //
+    // Enforced here rather than at the twenty call sites, so a new one cannot
+    // forget. Passing an unmarked uuid REMOVES any stamp the stack still carries,
+    // which is what heals boxes stamped by earlier versions.
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
+        if (trackedShulkers[uuid]?.happy != true) {
+            stripItemUUID(stack)
+            return
+        }
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY
         val tag = current.copyTag()
         val existing = tagString(tag, "wtf:uuid")
@@ -3767,6 +3790,12 @@ object WTFClient : ClientModInitializer {
             }
             if (isExternal) entry.slotIndex = slot.index
         }
+        // The stamp follows the mark, and injectItemUUID refuses to write one for
+        // an unmarked entry - so this has to run after happy has flipped, not
+        // before. Unmarking strips it, which puts the box back in the pool that
+        // mass-move gestures can match against.
+        if (newHappy) injectItemUUID(stack, uuid) else stripItemUUID(stack)
+
         if (newHappy) notify("§a${getMarkerIcon()}§f marked: §e${displayName}§f")
         else notify("§7☹§f unmarked: §e${displayName}§f")
         save()
