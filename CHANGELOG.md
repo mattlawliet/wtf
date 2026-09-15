@@ -155,10 +155,16 @@ offhand/ender/chest moves tracked end to end.
 - **A leftover `moods.json.tmp` is used as a last-resort recovery source**,
   after the primary and the backup. It only exists if the machine died in the
   rename window, in which case it holds the newest complete data.
-- **A truncated-but-parseable save no longer crashes the load.** Gson builds
-  `ShulkerSave` without the Kotlin constructor, so a file like `{}` produced a
-  null `tracked_shulkers` and an NPE in `applySave()`, outside any try. It is
-  now treated as unreadable and falls through to the backup.
+- **A truncated-but-parseable save is treated as unreadable** and falls through
+  to the backup, rather than being applied. (Corrected in proto.3: this was
+  written as a crash fix - "Gson builds `ShulkerSave` without the Kotlin
+  constructor, so `{}` produced a null `tracked_shulkers` and an NPE in
+  `applySave()`" - and that is not true of the wrapper. Every `ShulkerSave`
+  parameter has a default, so Kotlin emits a no-arg constructor and Gson does
+  apply the defaults: `{}` loads as an empty map, not null. The guard is
+  defensive, not a fix for an observed NPE, and it stays because the guarantee
+  vanishes the moment a parameter without a default is added. The constructor
+  hazard is real one level down, on `ShulkerState` - see proto.3.)
 
 ## 2.4.0-proto.1
 

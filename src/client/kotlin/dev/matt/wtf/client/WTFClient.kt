@@ -3372,10 +3372,12 @@ object WTFClient : ClientModInitializer {
             val root = com.google.gson.JsonParser.parseString(json) as? JsonObject ?: return null
             normalizeEntries(root)
             val parsed = gson.fromJson(root, ShulkerSave::class.java) ?: return null
-            // Gson builds this without the Kotlin constructor, so a truncated
-            // write that still parses (`{}`, `{"version":16}`) leaves the
-            // non-null fields actually null. Treat it as unreadable here instead
-            // of NPEing inside applySave, which runs outside any try.
+            // Defensive, not a fix for an observed crash: every ShulkerSave
+            // parameter has a default, so Kotlin emits a no-arg constructor and
+            // Gson uses it - `{}` binds to an empty map, not to null. Add one
+            // parameter without a default and that stops being true, and
+            // applySave runs outside any try. The entry class below has no
+            // no-arg path at all, which is what normalizeEntries is for.
             @Suppress("SENSELESS_COMPARISON")
             if (parsed.tracked_shulkers == null) {
                 log("load: ${file.name} parsed but has no tracked_shulkers")
