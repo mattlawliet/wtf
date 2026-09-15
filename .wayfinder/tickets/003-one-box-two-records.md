@@ -39,3 +39,38 @@ So this ticket is mostly **proof**, plus a decision about the wreckage:
 
 Either a demonstrated way to still create a duplicate (which becomes a fix), or evidence across
 the stamp-losing paths that it no longer happens, plus a decision on existing orphans.
+
+## Checked 2026-09-15: the save survey, and the premise it corrects
+
+Every `moods.json` on this machine read at once - 12 saves, 113 entries, the two `.trash`
+copies and the `PandoraLauncher.bak` tree excluded.
+
+**"Every hash in every save is currently distinct" is not true.** One save,
+`26.1.2/local_flatso`, holds 18 entries across 7 shared hashes. Every 26.2 save - both servers,
+both local worlds, and the dev client's - is collision-free, which is where the original claim
+came from.
+
+The collisions split cleanly in two, and that split is the answer to the third bullet:
+
+- **14 entries: same hash, different `slotIndex`, same container.** Four boxes named `Kitt` at
+  slots 7, 1, 5 and 3 of the chest at `-14,-60,-2`, and so on. Genuinely four identical boxes,
+  each tracked correctly. Nothing to clean.
+- **4 entries: same hash, `coords=''`, `slotIndex=-1`, `lastLocation` absent**, two pairs, all
+  four `from=keybind-toggle`. Same name, same contents, no recorded position of any kind. These
+  are the only ones nothing can separate.
+
+So **"one box, two records" is detectable after all**, narrowly: two records sharing a hash are
+distinguishable whenever their recorded positions differ, and ambiguous only when both have lost
+position entirely. The mod does not need to guess between identical boxes to spot this - it needs
+to notice two positionless records that agree on everything. Four entries in 113, in an
+out-of-scope 26.1.2 world.
+
+That does not settle whether the mod should act on it. It does mean the detector, if we build
+one, is a small rule rather than the impossible content-comparison this bullet assumed.
+
+### Fixed on the way past: lastLocation written as ":"
+
+`scan:cleanup` set `lastLocation = "${entry.dim}:${entry.coords}"` unconditionally. With both
+halves empty that stored the literal `":"` - 20 entries across two saves - which renders in the
+debug status line as a location the mod knows. Now only written when there is something to
+remember; null otherwise. Existing `":"` values are harmless and left alone.

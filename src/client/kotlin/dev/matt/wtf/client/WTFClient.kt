@@ -2996,7 +2996,13 @@ object WTFClient : ClientModInitializer {
                 // external at minecraft:overworld:hotbar:1, which is not a place.
                 // Keep it as the last location, and say plainly that where the box
                 // went is unknown.
+                // Only when there is a place to remember. With both halves empty
+                // this wrote the literal ":" - 20 such entries across the saves on
+                // this machine - which reads as a location the mod knows and is
+                // not one. Null is the honest answer for a box that was never
+                // anywhere the mod could name.
                 entry.lastLocation = "${entry.dim}:${entry.coords}"
+                    .takeIf { entry.dim.isNotEmpty() || entry.coords.isNotEmpty() }
                 entry.coords = ""
                 entry.state = "ex-inv"
                 entry.from = "scan:cleanup"
