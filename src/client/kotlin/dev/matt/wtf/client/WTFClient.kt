@@ -723,6 +723,23 @@ object WTFClient : ClientModInitializer {
         return null
     }
 
+    // The player's own inventory is an AbstractContainerScreen like any other, and
+    // its menu has no block entity - so getContainerBlockPos fell through to
+    // mc.hitResult and recorded whatever block the crosshair happened to be on.
+    // Pressing E while facing a chest therefore "opened" that chest: the close
+    // path then ran against the player's own inventory, wrote its contents into
+    // that chest's persisted ledger, and could mark boxes sitting in the player's
+    // hands as missing from a chest they had never been in.
+    //
+    // Vanilla reserves container id 0 for the player's own menu and gives every
+    // server-opened container a non-zero id, so that is the whole test. It also
+    // excludes the creative inventory, which is that same menu underneath.
+    private fun isWorldContainer(screen: Any): Boolean {
+        val menu = (screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>)?.menu
+            ?: return false
+        return menu.containerId != 0
+    }
+
     private fun handleChestScreen(mc: Minecraft, screen: Any) {
         val level = mc.level ?: return
 
@@ -2151,7 +2168,9 @@ object WTFClient : ClientModInitializer {
                     }
                 }
             }
-            if (screen is AbstractContainerScreenAccessor && screen !is ShulkerBoxScreen) {
+            if (screen is AbstractContainerScreenAccessor && screen !is ShulkerBoxScreen &&
+                isWorldContainer(screen)
+            ) {
                 handleChestScreen(mc, screen)
                 if (firstInit) {
                     closeHandlerScreen = screen
@@ -2923,7 +2942,21 @@ object WTFClient : ClientModInitializer {
             if (entry.state == "inv" && entry.uuid !in foundUUIDs) {
                 val age = now - (entry.last_update_time.toLongOrNull() ?: 0L)
                 if (age < 1000) continue
+                // coords still holds the inventory slot this box used to sit in
+                // ("hotbar:1"), and ex-inv means "left your inventory, last seen
+                // at coords" - so leaving it there produced entries claiming to be
+                // external at minecraft:overworld:hotbar:1, which is not a place.
+                // Keep it as the last location, and say plainly that where the box
+                // went is unknown.
+                entry.lastLocation = "${entry.dim}:${entry.coords}"
+                entry.coords = ""
                 entry.state = "ex-inv"
+                entry.from = "scan:cleanup"
+                entry.last_update_time = now.toString()
+                // Without this the flip was never persisted unless some other pass
+                // happened to set it, so a relog brought the entry back as "inv"
+                // at a slot it had already left.
+                changed = true
                 log("transition: ${entry.name} (${entry.uuid.take(8)}) inv → ex-inv from=scan:cleanup lastKnown=${entry.lastKnown}")
             }
         }
@@ -3062,7 +3095,11 @@ object WTFClient : ClientModInitializer {
             val location = when (entry.state) {
                 "block" -> "${entry.dim}:${entry.coords}"
                 "ex-inv" -> {
-                    val baseLoc = "${entry.dim}:${entry.coords}"
+                    // No coords means it left the inventory without the mod seeing
+                    // where it went. Say so, rather than rendering a dimension with
+                    // an empty position after it.
+                    val baseLoc = if (entry.coords.isEmpty()) "location unknown"
+                        else "${entry.dim}:${entry.coords}"
                     if (entry.lastKnown) "§c[Last Known]§7 $baseLoc" else baseLoc
                 }
                 "enderchest" -> if (entry.slotIndex >= 0) "Ender Chest · Slot ${entry.slotIndex + 1}" else "Ender Chest"
@@ -3284,7 +3321,7 @@ object WTFClient : ClientModInitializer {
     }
 
     // Bumped whenever the on-disk shape changes; migrate() below is gated on it.
-    private const val SAVE_VERSION = 16
+    private const val SAVE_VERSION = 17
 
     // Set when load() could not read an existing save. save() refuses to run
     // while this is true, so a parse failure can never be laundered into an
@@ -3410,6 +3447,22 @@ object WTFClient : ClientModInitializer {
             // ordering is preserved rather than collapsed to a tie.
             trackedShulkers.values.filter { it.firstSeen == 0L }.forEach {
                 it.firstSeen = it.last_update_time.toLongOrNull() ?: 1L
+            }
+        }
+        if (from < 17) {
+            // Until 2.4.0, the scan's cleanup pass flipped an entry to "ex-inv"
+            // and left coords holding the inventory slot the box had been in.
+            // ex-inv means "left your inventory, last seen at coords", so those
+            // entries claim to be external at minecraft:overworld:hotbar:1, and
+            // Locate is handed a slot name where a position belongs. Move it to
+            // lastLocation, where it is at least true.
+            val inventoryKey = Regex("^(hotbar|inv|offhand|craft|armor|slot):")
+            for (entry in trackedShulkers.values) {
+                if (entry.state != "ex-inv") continue
+                if (!inventoryKey.containsMatchIn(entry.coords) && entry.coords != "offhand") continue
+                log("migrate: ${entry.name} (${entry.uuid.take(8)}) ex-inv coords '${entry.coords}' is an inventory slot, clearing")
+                entry.lastLocation = "${entry.dim}:${entry.coords}"
+                entry.coords = ""
             }
         }
         // v16 dropped the unused `nextSerial` field. Gson ignores it on read, so

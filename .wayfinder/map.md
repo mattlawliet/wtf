@@ -72,6 +72,11 @@ most of the potential pile.
 
 ## Not yet specified
 
+- **Whether indistinguishable boxes are interchangeable.** Sharpened into
+  [Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md), so
+  what remains here is what follows from the answer: every layer that currently refuses to guess
+  would have to agree on the new rule, and the resolver's test suite asserts the refusals.
+
 - **Whatever the triage promotes.** Six of the seven potential items may come back as fix
   tickets; their shape is unknowable until each is judged.
 - **Whatever the checklist run turns up.** Nine scenarios have never been recorded once; the
@@ -80,6 +85,10 @@ most of the potential pile.
   boxes that all read "Shulker Box" - the exact case the fingerprint fallback cannot resolve.
   Whether the marker and the 0.5 search threshold hold up there is not knowable from the dev
   client.
+- **The other inventory mods.** [The inventory mods he actually runs](tickets/009-the-inventory-mods-he-actually-runs.md)
+  covers itemscroller, tweakeroo and peek. JEI, bundles-beyond and map-in-slot also touch slots
+  and have not been looked at; whether any of them needs its own ticket is not knowable until
+  the first three are tested.
 - **Messages that should exist and do not.** Classifying the 27 `notify()` sites will show
   whether some state the user ought to be told about has no message at all.
 
