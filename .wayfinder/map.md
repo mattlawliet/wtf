@@ -70,16 +70,32 @@ most of the potential pile.
   of state churn) stays debug-only. One `chat()` printer now owns the Private Use Area strip,
   which previously existed only on the `notify()` path. Verified with debug both off and on.
 
+- **[A help text that promises a gesture we refuse to build](tickets/002-a-help-text-that-promises-a-gesture-we-refuse-to-build.md):
+  the overlay now lists the three branches the handler has.** Cursor slot in any container
+  screen, main hand with no screen open, and the box's own screen being open - which is the
+  placed-box path, so the text says so rather than promising one at the crosshair. The honesty
+  pass over the rest found three more: `Blur` for a button labelled `Blur BG`, an undocumented
+  stack refusal, and cyan claiming "external storage" when it is every `ex-inv` entry, "we lost
+  it" included.
+
+- **[The stamp makes identical boxes different items](tickets/011-the-stamp-makes-identical-boxes-different-items.md):
+  option 3, accept it.** The stamp is the identity system's primary key - position memory
+  rewrites it, eviction splits on it, the toggle reads it - so stamping less is an architectural
+  change and needs a replacement key first. Marked boxes do not group under mass-move gestures.
+  Four fixes survive the attempt: markers allocated by count, the cursor resolved like any other
+  slot, position memory consulted before content, and `allocateMarkers` extracted with tests.
+
 ## Not yet specified
 
-- **How much the mod may alter the items it tracks.** Sharpened into
-  [The stamp makes identical boxes different items](tickets/011-the-stamp-makes-identical-boxes-different-items.md),
-  which has to be decided together with 010 - they pull in opposite directions.
 - **Whether indistinguishable boxes are interchangeable.** Sharpened into
   [Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md), so
   what remains here is what follows from the answer: every layer that currently refuses to guess
   would have to agree on the new rule, and the resolver's test suite asserts the refusals.
 
+- **Whether stripping the stored name is safe.** [Names carrying invisible
+  characters](tickets/004-names-carrying-invisible-characters.md) was grilled toward sanitising at
+  capture; the evidence since says the characters are the server's own `CUSTOM_NAME`, which points
+  at a render-only strip instead and needs the earlier decision revisited.
 - **Whatever the triage promotes.** Six of the seven potential items may come back as fix
   tickets; their shape is unknowable until each is judged.
 - **Whatever the checklist run turns up.** Nine scenarios have never been recorded once; the
