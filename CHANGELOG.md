@@ -104,6 +104,23 @@ offhand/ender/chest moves tracked end to end.
   coordinate-free, which is deliberate - an ender chest is a per-player
   inventory, not a place.
 
+### Fixed - loading an older save
+
+- **An entry written before `slotIndex` existed loaded as slot 0.** Gson builds
+  `ShulkerState` without the Kotlin constructor - the class has required
+  parameters, so there is no no-arg path - which means a field the JSON does not
+  carry keeps the JVM zero value rather than the default written in the class.
+  `slotIndex` defaults to -1 for "no slot", so those entries came back claiming
+  slot 0: a real slot, rendered as "Ender Chest - Slot 1" and fed to the
+  resolver's slot-continuity tiebreak as a position the box never had. Six
+  entries across the saves on this machine have that shape, and a v16 file never
+  even reaches `migrate()`. The save is now normalised as a JSON tree before it
+  is bound, where an absent field is still distinguishable from a zero, with the
+  same treatment for the non-null strings.
+- Covered by seven new tests over the persisted shapes, including a real
+  release-format (v15 + `nextSerial`) save, a pre-v15 entry, and a box genuinely
+  sitting in slot 0.
+
 ### Debug logging
 
 - **The dev client starts in verbose.** It is only ever run to watch what the mod

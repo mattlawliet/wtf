@@ -3339,11 +3339,39 @@ object WTFClient : ClientModInitializer {
         log("load: FAILED, saves blocked. primary=${file.exists()} backup=${backup.exists()}")
     }
 
+    // Gson builds ShulkerState without the Kotlin constructor - the class has
+    // required parameters, so there is no no-arg path - and a field the JSON does
+    // not carry is therefore left at the JVM zero value, NOT at the Kotlin
+    // default written in the class. An entry saved before `slotIndex` existed
+    // loads as slot 0, a real slot, instead of -1, "no slot at all": it then
+    // renders as "Ender Chest - Slot 1" and feeds the resolver's slot-continuity
+    // tiebreak with a position the box never had. Six entries across the saves on
+    // this machine already have that shape, and a v16 file never even reaches
+    // migrate(). Fill the gaps here in the tree, where absence is still visible;
+    // once bound to the data class, absent and zero are the same thing.
+    private fun normalizeEntries(root: JsonObject) {
+        val tracked = root.getAsJsonObject("tracked_shulkers") ?: return
+        for ((_, element) in tracked.entrySet()) {
+            val entry = element as? JsonObject ?: continue
+            if (!entry.has("slotIndex")) entry.addProperty("slotIndex", -1)
+            if (!entry.has("type")) entry.addProperty("type", "minecraft:shulker_box")
+            for (field in ENTRY_STRING_FIELDS) {
+                if (!entry.has(field)) entry.addProperty(field, "")
+            }
+        }
+    }
+
+    private val ENTRY_STRING_FIELDS = listOf(
+        "entity_id", "dim", "coords", "last_update_time", "name", "contentHash", "from"
+    )
+
     private fun readSave(file: File): ShulkerSave? {
         return try {
             val json = file.readText()
             log("load: reading ${json.length} chars from ${file.name}")
-            val parsed = gson.fromJson(json, ShulkerSave::class.java) ?: return null
+            val root = com.google.gson.JsonParser.parseString(json) as? JsonObject ?: return null
+            normalizeEntries(root)
+            val parsed = gson.fromJson(root, ShulkerSave::class.java) ?: return null
             // Gson builds this without the Kotlin constructor, so a truncated
             // write that still parses (`{}`, `{"version":16}`) leaves the
             // non-null fields actually null. Treat it as unreadable here instead
