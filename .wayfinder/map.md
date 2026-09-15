@@ -1,0 +1,94 @@
+---
+label: wayfinder:map
+title: WTF - every real defect fixed, every potential one triaged
+tracker: local-markdown
+created: 2026-09-15
+branch: 26.2_hardening
+---
+
+# WTF - every real defect fixed, every potential one triaged
+
+## Destination
+
+Every **real** defect in WTF fixed and verified, every **potential** one triaged to
+fix / accept / defer with a reason, `CHECKLIST.md`'s nine scenarios recorded, and the
+resulting build installed in the `26.2-1` instance and played on the boss's servers.
+
+Not a Modrinth release: shipping 2.4.0 to the world is its own effort with its own gates.
+
+**This map carries execution.** Wayfinder's plan-only default is overridden: a ticket ends
+with the code changed and built, not with a note describing the change.
+
+## Notes
+
+**Domain.** Fabric **client** mod, MC **26.2**, Kotlin, Loom. Tracks where shulker boxes are
+stashed. Repo `~/Projects/vsc/wtf`, branch `26.2_hardening` off `26.2_proto`. Version
+`2.4.0-proto.3`. Everything below `2.4.0` is unreleased; `2.3.1` is what is on Modrinth.
+
+**Real vs potential** - the split that orders this whole map:
+
+- **real**: a failure a user can hit today, backed by a repro, a log line, or a code path with
+  a concrete failing input that can be named. These get fixed.
+- **potential**: a risk with no demonstrated failure - perf costs, ambiguity ceilings, "this
+  would break if X". These get **triaged**, not blanket-fixed.
+
+Strict order: the triage ticket is blocked by every real ticket. One exception - if a real fix
+rewrites code a potential item lives in, that ticket resolves both and says so, rather than
+leaving a known problem in code it just touched.
+
+**Verification bar.** Each fix leaves **one runnable check**: a unit test where the logic is
+pure (`./gradlew build` runs them), a dev-client repro otherwise. Simulation is allowed where
+staging is impractical - `kill -9` mid-write rather than waiting for a real power cut. The nine
+`CHECKLIST.md` scenarios are recorded **once at the end**, as a single gate, not per ticket.
+
+**How the dev loop runs.** Build, launch `./gradlew runClient`, the boss closes the client, fix,
+repeat - no asking between rounds. Never build or launch while he is playing the **main
+instance**; nothing gets copied into `26.2-1` until the ship ticket says so. The dev client now
+starts in verbose, so the log is live from the first tick at
+`run/config/wtf/local_26.2/debug.log` (the world id is `local_26.2`, not `local_test`).
+
+**House style.** ponytail (the laziest thing that works; stdlib and existing helpers before new
+code) and caveman prose. `AGENTS.md` holds the invariants that outrank style: the `transition:`
+log format, `fingerprintFromItem` rather than `hashItemAndComponents` across a sync boundary,
+container identity through `ShulkerIdentityResolver.resolveChestSlot` and nothing else, render
+paths read-only, mixin entry points off the network thread.
+
+**The one fact under all of it.** `wtf:uuid` is a client-only stamp and the server wipes it on
+every resync. Everything that reads it needs a fallback, and the fallback is the content
+fingerprint - which cannot tell two content-identical boxes apart. That ceiling is the source of
+most of the potential pile.
+
+**Skills every session should consult:** `grilling` and `domain-modeling` by default.
+
+## Decisions so far
+
+<!-- one line per closed ticket -->
+
+_Nothing resolved yet - the map was charted 2026-09-15._
+
+## Not yet specified
+
+- **Whatever the triage promotes.** Six of the seven potential items may come back as fix
+  tickets; their shape is unknowable until each is judged.
+- **Whatever the checklist run turns up.** Nine scenarios have never been recorded once; the
+  first honest run of them is the most likely source of new real defects on this map.
+- **Tuning after real play on a populated server.** `mc.haphazarddamage.com` carries twelve
+  boxes that all read "Shulker Box" - the exact case the fingerprint fallback cannot resolve.
+  Whether the marker and the 0.5 search threshold hold up there is not knowable from the dev
+  client.
+- **Messages that should exist and do not.** Classifying the 27 `notify()` sites will show
+  whether some state the user ought to be told about has no message at all.
+
+## Out of scope
+
+- **The 26.1.2 line (`master_proto`, 7 commits of its own, missing our 11).** The boss does not
+  update 26.1.2 any more, so the port never happens rather than being deferred.
+- **Releasing 2.4.0 to Modrinth.** Its own effort: metadata, a version people can downgrade
+  from, and a changelog written for strangers rather than for us.
+- **Splitting `WTFClient.kt` (~3,800 lines).** The architecture review calls it the real debt and
+  it is - but it is refactoring, not a defect, and it would swamp the verification surface of
+  every other ticket here.
+- **Marking a placed box by looking at it.** The in-game help promises it; we are correcting the
+  help instead (see [A help text that promises a gesture we refuse to build](tickets/002-a-help-text-that-promises-a-gesture-we-refuse-to-build.md)).
+  Ruled out on a hazard, not on cost: the key would fire at whatever box you happen to face, and
+  a stray press near a placed box silently unmarks it.
