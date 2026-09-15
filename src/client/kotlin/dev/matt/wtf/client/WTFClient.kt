@@ -2239,9 +2239,6 @@ object WTFClient : ClientModInitializer {
     // any container screen, and the offhand.
     private val markedPlayerSlots = mutableSetOf<Int>()
     private var markedCarried = false
-    // slot index -> (component hash, answer). Fingerprinting is a SHA-256 over
-    // 27 slots; only redo it when the stack in the slot actually changed.
-    private val markerCache = mutableMapOf<Int, Pair<Int, Boolean>>()
 
     // Same idea for the slots of whatever container is open, keyed in that
     // menu's own index space. Without this, a box shift-clicked into a chest
@@ -2255,6 +2252,10 @@ object WTFClient : ClientModInitializer {
 
     private fun refreshMarkerCache(player: Player) {
         markedPlayerSlots.clear()
+        // uuids a stamped stack has already accounted for, so the count-based pass
+        // below cannot hand the same marked entry to a second stack.
+        val claimed = mutableSetOf<String>()
+        val unstamped = mutableListOf<Pair<Int, ItemStack>>()
         val invMenu = player.inventoryMenu
         for (slot in invMenu.slots) {
             if (slot.container !== player.inventory) continue
@@ -2265,19 +2266,51 @@ object WTFClient : ClientModInitializer {
             // in the player's inventory, which is the same number everywhere.
             val invIndex = slot.containerSlot
             val stack = slot.item
-            if (stack.isEmpty || !isTrackableShulker(stack)) {
-                markerCache.remove(invIndex)
-                continue
+            if (stack.isEmpty || !isTrackableShulker(stack)) continue
+            val entry = getItemUUID(stack)?.let { trackedShulkers[it] }
+            if (entry != null) {
+                claimed.add(entry.uuid)
+                if (entry.happy) markedPlayerSlots.add(invIndex)
+            } else {
+                unstamped.add(invIndex to stack)
             }
-            val hash = ItemStack.hashItemAndComponents(stack)
-            val cached = markerCache[invIndex]
-            val marked = if (cached != null && cached.first == hash) cached.second else {
-                resolveMarked(stack).also { markerCache[invIndex] = hash to it }
-            }
-            if (marked) markedPlayerSlots.add(invIndex)
         }
+
         val carried = player.containerMenu.carried
-        markedCarried = !carried.isEmpty && resolveMarked(carried)
+        val carriedEntry = if (carried.isEmpty || !isTrackableShulker(carried)) null
+            else getItemUUID(carried)?.let { trackedShulkers[it] }
+        markedCarried = carriedEntry?.happy == true
+        if (carriedEntry != null) claimed.add(carriedEntry.uuid)
+
+        // Everything left is a stack whose stamp the server has just wiped, and
+        // content is all that is left to go on. Content is not identity, so this
+        // used to be all-or-nothing: with three identical boxes and one of them
+        // marked, opening any chest resynced the inventory and lit up ALL THREE
+        // until the next scan re-stamped them. Allocate by COUNT instead - one
+        // marked entry with this fingerprint still unaccounted for means exactly
+        // one of these stacks gets the marker. It may briefly be the wrong twin,
+        // which nobody can tell apart anyway; the number is right, and the number
+        // is what the eye actually reads.
+        if (unstamped.isNotEmpty()) {
+            val unaccounted = trackedShulkers.values
+                .filter { it.happy && it.uuid !in claimed && it.contentHash.isNotEmpty() }
+                .groupingBy { it.contentHash }
+                .eachCount()
+                .toMutableMap()
+            for ((invIndex, stack) in unstamped.sortedBy { it.first }) {
+                val fp = fingerprintFromItem(stack) ?: continue
+                if (fp.isEmpty()) continue
+                if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) continue
+                val left = unaccounted[fp] ?: 0
+                if (left <= 0) continue
+                unaccounted[fp] = left - 1
+                markedPlayerSlots.add(invIndex)
+            }
+            if (carriedEntry == null && !carried.isEmpty && isTrackableShulker(carried)) {
+                val fp = fingerprintFromItem(carried)
+                if (fp != null && (unaccounted[fp] ?: 0) > 0) markedCarried = true
+            }
+        }
 
         val menu = player.containerMenu
         if (menu.containerId != markerMenuId) {
@@ -3309,7 +3342,6 @@ object WTFClient : ClientModInitializer {
         closeHandlerScreen = null
         dupStampPending = false
         markedPlayerSlots.clear()
-        markerCache.clear()
         markedMenuSlots.clear()
         markerMenuCache.clear()
         markerMenuId = Int.MIN_VALUE
@@ -3926,7 +3958,6 @@ object WTFClient : ClientModInitializer {
         // (both toggles, new entries, removals, clear-all) saves immediately
         // after, so invalidating here covers all of them at once and cannot be
         // forgotten by a future one.
-        markerCache.clear()
         markerMenuCache.clear()
 
         val id = currentWorldId ?: return
