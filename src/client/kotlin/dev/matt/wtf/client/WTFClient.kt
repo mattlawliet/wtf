@@ -2272,12 +2272,12 @@ object WTFClient : ClientModInitializer {
             val hash = ItemStack.hashItemAndComponents(stack)
             val cached = markerCache[invIndex]
             val marked = if (cached != null && cached.first == hash) cached.second else {
-                resolveMarked(stack).also { markerCache[invIndex] = hash to it }
+                resolveMarked(stack, inventorySlotToKey(invIndex)).also { markerCache[invIndex] = hash to it }
             }
             if (marked) markedPlayerSlots.add(invIndex)
         }
         val carried = player.containerMenu.carried
-        markedCarried = !carried.isEmpty && resolveMarked(carried)
+        markedCarried = !carried.isEmpty && resolveMarked(carried, "cursor")
 
         val menu = player.containerMenu
         if (menu.containerId != markerMenuId) {
@@ -2301,7 +2301,7 @@ object WTFClient : ClientModInitializer {
                 // apart by.
                 val viaLedger = slotLedger[ledgerPosKey(slot.index)]
                     ?.let { trackedShulkers[it]?.happy == true }
-                (viaLedger ?: resolveMarked(stack)).also { markerMenuCache[slot.index] = hash to it }
+                (viaLedger ?: resolveMarked(stack, null)).also { markerMenuCache[slot.index] = hash to it }
             }
             if (marked) markedMenuSlots.add(slot.index)
         }
@@ -2312,7 +2312,7 @@ object WTFClient : ClientModInitializer {
 
     // Stamp first, fingerprint second. The fingerprint is what survives a resync,
     // which is the whole point of not asking the stamp at frame time.
-    private fun resolveMarked(stack: ItemStack): Boolean {
+    private fun resolveMarked(stack: ItemStack, locKey: String?): Boolean {
         if (stack.isEmpty || !isTrackableShulker(stack)) return false
         getItemUUID(stack)?.let { uuid ->
             trackedShulkers[uuid]?.let { return it.happy }
@@ -2322,7 +2322,22 @@ object WTFClient : ClientModInitializer {
         // Every empty unnamed box of a colour shares one hash - marking on that
         // would light up boxes that were never marked.
         if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return false
-        return trackedShulkers.values.any { it.happy && it.contentHash == fp }
+
+        val candidates = trackedShulkers.values.filter { it.happy && it.contentHash == fp }
+        if (candidates.isEmpty()) return false
+
+        // CONTENT IS NOT IDENTITY. Three identical boxes share one fingerprint, so
+        // "some marked entry has this hash" was true for all three of them and the
+        // marker appeared on boxes that were never marked - which is what stamping
+        // every box used to hide. When a marked entry knows which slot it is in,
+        // that slot is the only one allowed to show the marker.
+        val positioned = candidates.filter { it.state == "inv" && it.coords.isNotEmpty() }
+        if (positioned.isNotEmpty()) {
+            return locKey != null && positioned.any { it.coords == locKey }
+        }
+        // Nothing knows where it is (just picked up, or sitting in a container):
+        // content is all there is, so claim it only when it cannot be confused.
+        return candidates.size == 1
     }
 
     // Player-inventory index (hotbar 0..8, main 9..35, offhand 40), resolved on
@@ -3709,7 +3724,20 @@ object WTFClient : ClientModInitializer {
         val hasCustomName = stack.has(DataComponents.CUSTOM_NAME)
         val isExternal = !(player != null && slot.container == player.inventory)
         val posKey = ledgerPosKey(slot.index)
-        var uuid = ensureItemUUID(stack)
+        // An unstamped box in the player's inventory is identified by the slot it
+        // sits in. Without this, pressing the key on a box whose stamp the server
+        // had wiped - or on any unmarked box, which no longer carries one - minted
+        // a FRESH uuid and a second entry beside the one that already owned this
+        // slot, so the mark appeared to do nothing and unmarking took several
+        // tries, each one toggling a different duplicate.
+        val invLocKey = if (player != null && slot.container == player.inventory) {
+            inventorySlotToKey(slot.containerSlot)
+        } else null
+        val existingHere = if (getItemUUID(stack) != null || invLocKey == null) null else {
+            trackedShulkers.values.firstOrNull { it.state == "inv" && it.coords == invLocKey }
+        }
+        var uuid = existingHere?.uuid ?: ensureItemUUID(stack)
+        if (existingHere != null) log("toggle: adopted entry ${uuid.take(8)} already at $invLocKey")
         // A literal item clone (creative dupe, /give copy, etc) copies the
         // wtf:uuid tag along with everything else - byte-identical NBT, no
         // hash difference, nothing to disambiguate by content. Per-slot/
