@@ -45,3 +45,27 @@ Cases the answer has to survive, all with the box in the input slot:
 
 Every case above ends with `/wtf` naming where the box actually is, demonstrated in the dev
 client, with one check left behind.
+
+## Found 2026-09-15: the same lie without an anvil
+
+Picking a tracked box up onto the **cursor with a chest open** produced it too, twice out of two
+in one session:
+
+```
+click: hotbar:2 > cursor asflkj box (36a2b9a8)
+transition: asflkj box (36a2b9a8) inv → ex-inv from=scan:cleanup lastKnown=false
+```
+
+`performInventoryScan` read `inventoryMenu.carried`. `carried` belongs to whichever menu is
+**open**, and `inventoryMenu.carried` is empty for as long as a chest screen is up - so the box
+on the cursor was invisible to the scan, and step 4's cleanup demoted the entry it could not
+find. Putting the box down undid it through `scan:ex_inv_recovery`, which is why it left no
+wreckage and had never been noticed.
+
+Fixed by reading `player.containerMenu.carried` instead; with no container open the two are the
+same object, so nothing else moves. Not yet demonstrated in the dev client.
+
+This does not close the ticket. It narrows it: the cleanup pass is blind to stacks that are not
+in an inventory slot, and an anvil input is still one of those. It also shows the cost of the
+first option in the fork above - "suppress the cleanup for slots of the open menu" would have
+covered the anvil and still missed the cursor, since the cursor is not a slot of any menu.

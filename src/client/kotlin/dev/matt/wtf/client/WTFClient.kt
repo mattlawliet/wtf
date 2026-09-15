@@ -2721,8 +2721,15 @@ object WTFClient : ClientModInitializer {
             if (stack.isEmpty || !isTrackableShulker(stack)) continue
             inventoryShulkers.add(Triple(stack, indexToKey(i), fingerprintFromItem(stack) ?: ""))
         }
-        if (!inv.carried.isEmpty && isTrackableShulker(inv.carried)) {
-            inventoryShulkers.add(Triple(inv.carried, "cursor", fingerprintFromItem(inv.carried) ?: ""))
+        // containerMenu, not inv: carried belongs to the menu that is OPEN, and
+        // inventoryMenu.carried is empty the whole time a chest screen is up. The
+        // scan therefore could not see a box held on the cursor with a container
+        // open, and step 4's cleanup declared it had left the inventory - so
+        // picking a tracked box up in a chest made /wtf say it was gone until it
+        // was put back down.
+        val carried = player.containerMenu.carried
+        if (!carried.isEmpty && isTrackableShulker(carried)) {
+            inventoryShulkers.add(Triple(carried, "cursor", fingerprintFromItem(carried) ?: ""))
         }
 
         val foundUUIDs = mutableSetOf<String>()
