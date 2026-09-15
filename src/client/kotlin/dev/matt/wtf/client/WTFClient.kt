@@ -2272,12 +2272,12 @@ object WTFClient : ClientModInitializer {
             val hash = ItemStack.hashItemAndComponents(stack)
             val cached = markerCache[invIndex]
             val marked = if (cached != null && cached.first == hash) cached.second else {
-                resolveMarked(stack, inventorySlotToKey(invIndex)).also { markerCache[invIndex] = hash to it }
+                resolveMarked(stack).also { markerCache[invIndex] = hash to it }
             }
             if (marked) markedPlayerSlots.add(invIndex)
         }
         val carried = player.containerMenu.carried
-        markedCarried = !carried.isEmpty && resolveMarked(carried, "cursor")
+        markedCarried = !carried.isEmpty && resolveMarked(carried)
 
         val menu = player.containerMenu
         if (menu.containerId != markerMenuId) {
@@ -2301,7 +2301,7 @@ object WTFClient : ClientModInitializer {
                 // apart by.
                 val viaLedger = slotLedger[ledgerPosKey(slot.index)]
                     ?.let { trackedShulkers[it]?.happy == true }
-                (viaLedger ?: resolveMarked(stack, null)).also { markerMenuCache[slot.index] = hash to it }
+                (viaLedger ?: resolveMarked(stack)).also { markerMenuCache[slot.index] = hash to it }
             }
             if (marked) markedMenuSlots.add(slot.index)
         }
@@ -2312,7 +2312,7 @@ object WTFClient : ClientModInitializer {
 
     // Stamp first, fingerprint second. The fingerprint is what survives a resync,
     // which is the whole point of not asking the stamp at frame time.
-    private fun resolveMarked(stack: ItemStack, locKey: String?): Boolean {
+    private fun resolveMarked(stack: ItemStack): Boolean {
         if (stack.isEmpty || !isTrackableShulker(stack)) return false
         getItemUUID(stack)?.let { uuid ->
             trackedShulkers[uuid]?.let { return it.happy }
@@ -2323,24 +2323,12 @@ object WTFClient : ClientModInitializer {
         // would light up boxes that were never marked.
         if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return false
 
-        val candidates = trackedShulkers.values.filter { it.happy && it.contentHash == fp }
-        if (candidates.isEmpty()) return false
-
-        // CONTENT IS NOT IDENTITY. Three identical boxes share one fingerprint, so
-        // "some marked entry has this hash" is true for all three - that lit up
-        // boxes that were never marked, and kept doing it once the marked box was
-        // in a chest, because then no entry was in the inventory to compete.
-        //
-        // In the player's inventory (and on the cursor) the slot IS the identity:
-        // a stack shows the marker only when a marked entry says it is in the
-        // inventory at exactly this slot. If the marked box is in a chest, nothing
-        // in the inventory can be it, and the answer is no.
-        if (locKey != null) {
-            return candidates.any { it.state == "inv" && it.coords == locKey }
-        }
-        // A container slot, where the ledger has already had its say: content is
-        // all that is left, so claim it only when it cannot be confused.
-        return candidates.size == 1
+        // Content, not identity - so with several identical boxes this can show the
+        // marker on a twin. Deliberately lenient: every box carries a stamp, so this
+        // path is only reached in the window after a resync has wiped one, and being
+        // briefly generous there beats a marker that blinks out. Trying to be strict
+        // about it (slot-only) was tried and reverted on 2026-09-15; see ticket 011.
+        return trackedShulkers.values.any { it.happy && it.contentHash == fp }
     }
 
     // Player-inventory index (hotbar 0..8, main 9..35, offhand 40), resolved on
