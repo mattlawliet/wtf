@@ -118,8 +118,18 @@ object WTFClient : ClientModInitializer {
     // Debug jars ship a /wtf_debug.flag marker resource (see build.gradle.kts
     // debugJar); its presence turns logging on from the first tick. Normal jars
     // start off and rely on /wtf debug.
-    private var debugMode = WTFClient::class.java.getResource("/wtf_debug.flag") != null
-    private var debugVerbose = false
+    // The Loom dev client is only ever run to watch what the mod does, so it
+    // starts in verbose - no /wtf debug verbose to remember before reproducing
+    // something, and chat feedback (notify) is on from the first tick too.
+    // Guarded: the unit tests initialize this object in a plain JVM with no
+    // loader, and an exception here takes the whole class down with it.
+    private val isDevEnv = try {
+        net.fabricmc.loader.api.FabricLoader.getInstance().isDevelopmentEnvironment
+    } catch (e: Throwable) {
+        false
+    }
+    private var debugMode = isDevEnv || WTFClient::class.java.getResource("/wtf_debug.flag") != null
+    private var debugVerbose = isDevEnv
     private var logWriter: PrintWriter? = null
     private var logBytesWritten = 0
     private var logDirty = false
@@ -425,6 +435,31 @@ object WTFClient : ClientModInitializer {
 
     private fun ledgerPosKey(slotIndex: Int) = "s$slotIndex"
 
+    // The offhand is not a slot in a chest/ender menu - ChestMenu builds the
+    // container plus player inventory indices 0..35 and nothing else - but the
+    // offhand swap key (F) moves stacks in and out of it from inside an open
+    // container anyway. Every menu.slots walk below therefore has a hole the
+    // size of one slot, which is how a box swapped out of an ender chest stayed
+    // recorded as still being in it. Synthesize the slot at its player-
+    // inventory index (inventorySlotToKey already labels 40 "offhand").
+    private const val OFFHAND_SLOT = 40
+    private const val OFFHAND_POS = "offhand"
+
+    // Null when this menu already has a real slot for the offhand stack (the
+    // player's own inventory screen does), so it is never counted twice.
+    private fun liveOffhand(
+        menu: net.minecraft.world.inventory.AbstractContainerMenu,
+        player: Player?
+    ): ItemStack? {
+        if (player == null) return null
+        val stack = player.getItemInHand(InteractionHand.OFF_HAND)
+        if (stack.isEmpty || !isShulkerItem(stack)) return null
+        // Identity, not index: the menu's slot indices are its own container's
+        // space, and only the actual backing stack identifies a duplicate.
+        if (menu.slots.any { it.item === stack }) return null
+        return stack
+    }
+
     private fun captureMenuShulkers(menu: net.minecraft.world.inventory.AbstractContainerMenu, copy: Boolean): MutableMap<String, ItemStack> {
         val snap = mutableMapOf<String, ItemStack>()
         for (slot in menu.slots) {
@@ -433,6 +468,9 @@ object WTFClient : ClientModInitializer {
         }
         val carried = menu.carried
         if (!carried.isEmpty && isShulkerItem(carried)) snap["cursor"] = if (copy) carried.copy() else carried
+        liveOffhand(menu, Minecraft.getInstance().player)?.let {
+            snap[OFFHAND_POS] = if (copy) it.copy() else it
+        }
         return snap
     }
 
@@ -519,6 +557,7 @@ object WTFClient : ClientModInitializer {
             ItemStack.hashItemAndComponents(a) == ItemStack.hashItemAndComponents(b)
 
         fun isPlayerInvPos(pos: String): Boolean {
+            if (pos == OFFHAND_POS) return true
             if (pos == "cursor" || player == null) return false
             val idx = pos.removePrefix("s").toIntOrNull() ?: return false
             return menu.slots.getOrNull(idx)?.container == player.inventory
@@ -531,7 +570,15 @@ object WTFClient : ClientModInitializer {
         // never saw it) so the move is still caught instantly instead of
         // waiting on the slower packet-confirmed repair pass.
         fun resolveUUID(pos: String, stack: ItemStack): String? =
-            slotLedger[pos] ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
+            slotLedger[pos]
+                ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
+                // Last resort: the fingerprint. Without this the click ledger
+                // was stamp-or-nothing, so a box whose stamp the server had
+                // wiped could not be followed across a menu at all - which is
+                // how an anvil rename lost its identity (the ledger never saw
+                // the move, adoptRename never ran, and the renamed box was
+                // adopted afterwards as a brand new entry).
+                ?: fingerprintOwner(stack)
 
         // Positions whose tracked shulker left, and positions that gained a
         // (new or different) shulker stack this click.
@@ -558,6 +605,8 @@ object WTFClient : ClientModInitializer {
                 if (getItemUUID(post[toPos]!!) != uuid) injectItemUUID(post[toPos]!!, uuid)
                 if (!isPlayerInvPos(toPos)) slotLedger[toPos] = uuid
                 log("ledger: $fromPos -> $toPos (${uuid.take(8)})")
+                logClickMove(uuid, fromPos, toPos)
+                adoptRename(uuid, post[toPos]!!)
             } else {
                 // Left the menu entirely (thrown out). Register an expectation
                 // so the spawn handler binds the item entity by intent, not by
@@ -566,6 +615,67 @@ object WTFClient : ClientModInitializer {
                 registerDropExpectation(uuid, oldStack, "menu_throw")
             }
         }
+    }
+
+    // A container move does not change entry.state until the screen closes
+    // (handleChestClosed) or the next scan runs, so watching a shift-click live
+    // showed nothing but the terse "ledger: s58 -> s1" line. Name the move as it
+    // happens, in the same shape the transition lines use. Deliberately NOT
+    // logged as "transition:" - nothing has transitioned yet, and CHECKLIST.md
+    // greps that prefix for actual state changes.
+    private fun logClickMove(uuid: String, fromPos: String, toPos: String) {
+        val entry = trackedShulkers[uuid] ?: return
+        val player = Minecraft.getInstance().player ?: return
+        val menu = player.containerMenu
+
+        fun label(pos: String): String {
+            if (pos == "cursor") return "cursor"
+            if (pos == OFFHAND_POS) return "offhand"
+            val slot = pos.removePrefix("s").toIntOrNull()?.let { menu.slots.getOrNull(it) }
+                ?: return pos
+            return when {
+                slot.container === player.inventory -> inventorySlotToKey(slot.containerSlot)
+                openChestIsEnderChest -> "ender slot ${slot.containerSlot + 1}"
+                else -> "container slot ${slot.containerSlot + 1}"
+            }
+        }
+
+        val from = label(fromPos)
+        val to = label(toPos)
+        if (from == to) return
+        log("click: $from > $to ${entry.name} (${uuid.take(8)})")
+        if (entry.happy) notify("§7moved§f §e${entry.name}§f: $from §7→§f $to")
+    }
+
+    // An anvil hands back a server-built stack: the client-only wtf:uuid stamp
+    // is gone, and the custom name is part of the fingerprint, so a renamed box
+    // matches the record by neither uuid nor hash and the scan adopts it as a
+    // brand new entry, orphaning the old one. The ledger move above already
+    // carried the uuid across the anvil (input slot out, result slot in, one
+    // source and one destination); this refreshes what the rename changed, so
+    // the record keeps working when the server next strips the stamp.
+    private fun adoptRename(uuid: String, stack: ItemStack) {
+        val entry = trackedShulkers[uuid] ?: return
+        val newName = stack.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
+        if (newName == entry.name) return
+        log("rename: ${entry.name} -> $newName (${uuid.take(8)})")
+        entry.name = newName
+        fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
+        entry.last_update_time = System.currentTimeMillis().toString()
+        if (entry.happy) notify("\u00A7erenamed\u00A7f \u00A77(${entry.name})\u00A7f")
+        save()
+    }
+
+    // The single tracked entry whose contents match this stack, or null if there
+    // is no match or more than one. Ambiguity has to lose here: two boxes with
+    // identical contents are genuinely indistinguishable by fingerprint, and
+    // guessing would hand one box's identity to the other.
+    private fun fingerprintOwner(stack: ItemStack): String? {
+        if (stack.isEmpty || !isTrackableShulker(stack)) return null
+        val fp = fingerprintFromItem(stack) ?: return null
+        if (fp.isEmpty()) return null
+        if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return null
+        return trackedShulkers.values.filter { it.contentHash == fp }.singleOrNull()?.uuid
     }
 
     // Resolve a tracked entry's current menu position via the ledger.
@@ -921,7 +1031,7 @@ object WTFClient : ClientModInitializer {
                     type = item.stackType,
                     cachedContents = serializeShulkerContents(item.stack)
                 )
-                log("handleChestClosed: new untracked shulker discovered in chest at $chestLoc, uuid=$uuid name=${item.stackName}")
+                log("close: (untracked) > $chestLoc ${item.stackName} (${uuid.take(8)}) discovered")
             }
             shulkersInChest.add(uuid)
             resolved.add(item to uuid)
@@ -968,7 +1078,7 @@ object WTFClient : ClientModInitializer {
 
                 if (oldState != chestState || oldCoords != coordStr) {
                     if (entry.happy) notify("$notifyTag ← §a${oldState}§f §7(${entry.name})§f")
-                    log("handleChestClosed: tracked shulker placed/found in $chestLoc, uuid=$uuid from=${entry.from} oldFrom=$oldFrom")
+                    log("close: $oldState > $chestLoc ${entry.name} (${uuid.take(8)}) from=${entry.from} oldFrom=$oldFrom")
                 }
             }
         }
@@ -1005,7 +1115,7 @@ object WTFClient : ClientModInitializer {
             entry.from = "chest:vanished_on_insert"
             entry.cachedContents = chooseRicherCache(serializeShulkerContents(snapshot.stack), entry.cachedContents)
             fingerprintFromItem(snapshot.stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
-            log("handleChestClosed: inv -> chest last-known ${entry.name} uuid=$uuid from=${snapshot.locKey} to=$chestLoc; source slot changed and not present in final chest scan")
+            log("close: ${snapshot.locKey} > $chestLoc (last-known) ${entry.name} (${uuid.take(8)}) source slot changed, absent from final chest scan")
             if (entry.happy) notify("§ainv§f → §cchest LK§f §7(${entry.name})§f")
             corrected = true
         }
@@ -1029,18 +1139,18 @@ object WTFClient : ClientModInitializer {
                         entry.from = "chest:take_to_inv"
                         entry.cachedContents = chooseRicherCache(serializeShulkerContents(stack), entry.cachedContents)
                         fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
-                        log("handleChestClosed: chest -> inv ${entry.name} uuid=${entry.uuid} from=$chestLoc to=$locKey lastKnown=$wasLK")
+                        log("close: $chestLoc > $locKey ${entry.name} (${entry.uuid.take(8)}) lastKnown=$wasLK")
                         if (entry.happy) {
                             if (wasLK) notify("§c[LK]§f → §ainv§f §7(${entry.name})§f") else notify("§echest§f → §ainv§f §7(${entry.name})§f")
                         }
                         corrected = true
-                    } else if (!entry.lastKnown && !openChestIsEnderChest && tickCounter - openChestScreenTick >= MIN_CHEST_SCAN_TICKS &&
+                    } else if (!entry.lastKnown && tickCounter - openChestScreenTick >= MIN_CHEST_SCAN_TICKS &&
                         persistedChestLedger[chestLoc]?.containsValue(entry.uuid) == true) {
                         // Only declare "missing" when we've previously pinned this uuid
                         // to a specific slot via the persisted ledger - otherwise we may
                         // just not have been able to identify it (ambiguous unnamed box),
                         // so leave state unchanged rather than marking it last-known.
-                        log("handleChestClosed self-correction: shulker ${entry.name} (uuid=${entry.uuid}) is no longer in chest at $chestLoc. Marking as external last-known.")
+                        log("close: $chestLoc > (gone) ${entry.name} (${entry.uuid.take(8)}) no longer in chest, marking last-known")
                         entry.lastKnown = true
                         entry.lastLocation = "${entry.dim}:${entry.coords}"
                         entry.last_update_time = System.currentTimeMillis().toString()
@@ -1075,7 +1185,7 @@ object WTFClient : ClientModInitializer {
                 if (slot != null && slot.container == player.inventory &&
                     !slot.item.isEmpty && isShulkerItem(slot.item)
                 ) {
-                    return inventorySlotToKey(slot.index) to slot.item
+                    return inventorySlotToKey(slot.containerSlot) to slot.item
                 }
             }
         }
@@ -1087,13 +1197,15 @@ object WTFClient : ClientModInitializer {
             if (slot.container != player.inventory) continue
             val stack = slot.item
             if (stack.isEmpty || !isShulkerItem(stack)) continue
-            candidates.add(inventorySlotToKey(slot.index) to stack)
+            candidates.add(inventorySlotToKey(slot.containerSlot) to stack)
         }
 
         if (!menu.carried.isEmpty && isShulkerItem(menu.carried)) {
             val carried = menu.carried
             candidates.add("cursor" to carried)
         }
+
+        liveOffhand(menu, player)?.let { candidates.add(OFFHAND_POS to it) }
 
         candidates.firstOrNull { getItemUUID(it.second) == entry.uuid }?.let { return it }
 
@@ -1131,13 +1243,22 @@ object WTFClient : ClientModInitializer {
             if (stack.isEmpty || !isShulkerItem(stack)) continue
             val uuid = getItemUUID(stack) ?: continue
             snapshot[uuid] = InventorySnapshotEntry(
-                slotIndex = slot.index,
-                locKey = inventorySlotToKey(slot.index),
+                slotIndex = slot.containerSlot,
+                locKey = inventorySlotToKey(slot.containerSlot),
                 stack = stack.copy()
             )
         }
+        liveOffhand(menu, player)?.let { off ->
+            getItemUUID(off)?.let { snapshot[it] = offhandSnapshotEntry(off) }
+        }
         return snapshot
     }
+
+    private fun offhandSnapshotEntry(stack: ItemStack) = InventorySnapshotEntry(
+        slotIndex = OFFHAND_SLOT,
+        locKey = inventorySlotToKey(OFFHAND_SLOT),
+        stack = stack.copy()
+    )
 
     private fun captureInventoryBySlot(
         menu: net.minecraft.world.inventory.AbstractContainerMenu,
@@ -1149,12 +1270,13 @@ object WTFClient : ClientModInitializer {
             if (slot.container != player.inventory) continue
             val stack = slot.item
             if (stack.isEmpty || !isShulkerItem(stack)) continue
-            snapshot[slot.index] = InventorySnapshotEntry(
-                slotIndex = slot.index,
-                locKey = inventorySlotToKey(slot.index),
+            snapshot[slot.containerSlot] = InventorySnapshotEntry(
+                slotIndex = slot.containerSlot,
+                locKey = inventorySlotToKey(slot.containerSlot),
                 stack = stack.copy()
             )
         }
+        liveOffhand(menu, player)?.let { snapshot[OFFHAND_SLOT] = offhandSnapshotEntry(it) }
         return snapshot
     }
 
@@ -1308,8 +1430,8 @@ object WTFClient : ClientModInitializer {
         val menu = (screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>)?.menu ?: return null
         // Stamp-only matching works in the player's own inventory (stamps
         // survive there) but chests/barrels/etc. routinely have their wtf:uuid
-        // stamp wiped by server resync - same gap isSlotMarked already covers
-        // via the slotLedger fallback, needed here too for other container types.
+        // stamp wiped by server resync - the same gap the marker cache covers by
+        // falling back to the ledger, needed here too for other container types.
         val slot = menu.slots.find { getItemUUID(it.item) == target.uuid }
             ?: menu.slots.find { slotLedger[ledgerPosKey(it.index)] == target.uuid }
             ?: return null
@@ -1837,6 +1959,8 @@ object WTFClient : ClientModInitializer {
                 dedupeOpenContainerStamps(player)
             }
 
+            refreshMarkerCache(player)
+
             if (logDirty) {
                 logDirty = false
                 logWriter?.flush()
@@ -2086,30 +2210,112 @@ object WTFClient : ClientModInitializer {
         graphics.fill(bounds[0], bounds[1], bounds[2], bounds[3], color)
     }
 
-    // Single source of truth for "should this slot show the marker icon".
-    // Check stamp first (fast path), then slotLedger fallback (covers cases
-    // where the stamp was stripped or never applied, e.g. multiplayer reopen
-    // before ContainerSetContent, or eviction edge-cases).
-    fun isSlotMarked(stack: ItemStack, slotIndex: Int): Boolean {
-        if (stack.isEmpty || !isTrackableShulker(stack)) return false
-        val stampUUID = getItemUUID(stack)
-        val uuid = stampUUID ?: slotLedger[ledgerPosKey(slotIndex)] ?: return false
-        val happy = trackedShulkers[uuid]?.happy == true
-        if (debugVerbose) {
-            log("render: slot=$slotIndex uuid=${uuid.take(8)} viaLedger=${stampUUID == null} happy=$happy")
+    // Render used to ask the wtf:uuid stamp directly, at frame rate. That stamp
+    // is client-only NBT: the server wipes it on every resync and only a scan
+    // puts it back, and scans are throttled - the hotbar heal runs once every 40
+    // ticks. That is the marker blinking out for up to two seconds at a stretch.
+    // Resolve it once per tick instead, falling back to the content fingerprint
+    // when the stamp is gone, and let render just read the answer. Keyed by
+    // player-inventory index, so it covers the hotbar HUD, the inventory half of
+    // any container screen, and the offhand.
+    private val markedPlayerSlots = mutableSetOf<Int>()
+    private var markedCarried = false
+    // slot index -> (component hash, answer). Fingerprinting is a SHA-256 over
+    // 27 slots; only redo it when the stack in the slot actually changed.
+    private val markerCache = mutableMapOf<Int, Pair<Int, Boolean>>()
+
+    // Same idea for the slots of whatever container is open, keyed in that
+    // menu's own index space. Without this, a box shift-clicked into a chest
+    // after the server had stripped its stamp rendered no icon at all - the
+    // inventory could still identify it by fingerprint, the chest could not, so
+    // the marker died the moment it crossed into the container (and stayed dead
+    // on reopen, since the stamp never came back).
+    private val markedMenuSlots = mutableSetOf<Int>()
+    private val markerMenuCache = mutableMapOf<Int, Pair<Int, Boolean>>()
+    private var markerMenuId = Int.MIN_VALUE
+
+    private fun refreshMarkerCache(player: Player) {
+        markedPlayerSlots.clear()
+        val invMenu = player.inventoryMenu
+        for (slot in invMenu.slots) {
+            if (slot.container !== player.inventory) continue
+            // containerSlot, never index: Slot.index is the slot's position in
+            // the MENU (AbstractContainerMenu.addSlot assigns it), so the same
+            // physical inventory slot is 30 in the inventory screen, 57 with a
+            // chest open and 84 with a large chest. containerSlot is its index
+            // in the player's inventory, which is the same number everywhere.
+            val invIndex = slot.containerSlot
+            val stack = slot.item
+            if (stack.isEmpty || !isTrackableShulker(stack)) {
+                markerCache.remove(invIndex)
+                continue
+            }
+            val hash = ItemStack.hashItemAndComponents(stack)
+            val cached = markerCache[invIndex]
+            val marked = if (cached != null && cached.first == hash) cached.second else {
+                resolveMarked(stack).also { markerCache[invIndex] = hash to it }
+            }
+            if (marked) markedPlayerSlots.add(invIndex)
         }
-        return happy
+        val carried = player.containerMenu.carried
+        markedCarried = !carried.isEmpty && resolveMarked(carried)
+
+        val menu = player.containerMenu
+        if (menu.containerId != markerMenuId) {
+            markerMenuId = menu.containerId
+            markerMenuCache.clear()
+        }
+        markedMenuSlots.clear()
+        if (menu === player.inventoryMenu) return
+        for (slot in menu.slots) {
+            if (slot.container === player.inventory) continue
+            val stack = slot.item
+            if (stack.isEmpty || !isTrackableShulker(stack)) {
+                markerMenuCache.remove(slot.index)
+                continue
+            }
+            val hash = ItemStack.hashItemAndComponents(stack)
+            val cached = markerMenuCache[slot.index]
+            val marked = if (cached != null && cached.first == hash) cached.second else {
+                // Ledger before fingerprint: the ledger knows which uuid this
+                // exact slot holds, which same-content boxes cannot be told
+                // apart by.
+                val viaLedger = slotLedger[ledgerPosKey(slot.index)]
+                    ?.let { trackedShulkers[it]?.happy == true }
+                (viaLedger ?: resolveMarked(stack)).also { markerMenuCache[slot.index] = hash to it }
+            }
+            if (marked) markedMenuSlots.add(slot.index)
+        }
     }
 
-    // Gameplay-screen hotbar has no open menu/slotLedger to fall back on, so
-    // this only trusts the live wtf:uuid stamp (same fast path as
-    // isSlotMarked, minus the ledger fallback that only makes sense for an
-    // actually-open container).
-    fun isHotbarSlotHappy(stack: ItemStack): Boolean {
+    // Slot of the open container, resolved on the last tick.
+    fun isMenuSlotMarked(slotIndex: Int): Boolean = slotIndex in markedMenuSlots
+
+    // Stamp first, fingerprint second. The fingerprint is what survives a resync,
+    // which is the whole point of not asking the stamp at frame time.
+    private fun resolveMarked(stack: ItemStack): Boolean {
         if (stack.isEmpty || !isTrackableShulker(stack)) return false
-        val uuid = getItemUUID(stack) ?: return false
-        return trackedShulkers[uuid]?.happy == true
+        getItemUUID(stack)?.let { uuid ->
+            trackedShulkers[uuid]?.let { return it.happy }
+        }
+        val fp = fingerprintFromItem(stack) ?: return false
+        if (fp.isEmpty()) return false
+        // Every empty unnamed box of a colour shares one hash - marking on that
+        // would light up boxes that were never marked.
+        if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return false
+        return trackedShulkers.values.any { it.happy && it.contentHash == fp }
     }
+
+    // Player-inventory index (hotbar 0..8, main 9..35, offhand 40), resolved on
+    // the last tick. Never the stamp, so a resync cannot blank it.
+    fun isPlayerSlotMarked(slotIndex: Int): Boolean = slotIndex in markedPlayerSlots
+
+    fun isCarriedMarked(): Boolean = markedCarried
+
+    // Gameplay-screen hotbar has no open menu/slotLedger to fall back on. It
+    // used to trust the live stamp alone, which is exactly the path the server
+    // wipes; it reads the per-tick cache now.
+    fun isHotbarSlotHappy(slotIndex: Int): Boolean = isPlayerSlotMarked(slotIndex)
 
     fun isMarkerIconNone(): Boolean = markerIcon == "none"
 
@@ -2146,9 +2352,19 @@ object WTFClient : ClientModInitializer {
         // on a whole bunch of slots at once for one identity - only the first
         // slot holding a given uuid this frame gets to show it.
         val shownThisFrame = mutableSetOf<String>()
+        val player = Minecraft.getInstance().player
         for (slot in container.menu.slots) {
             val stack = slot.item
-            if (!isSlotMarked(stack, slot.index)) continue
+            // Player-inventory slots go through the per-tick cache, which still
+            // knows the box after a resync has stripped its stamp. Container
+            // slots keep the stamp/slotLedger path - the ledger covers them, and
+            // it is keyed in the container's own index space.
+            val marked = if (player != null && slot.container === player.inventory) {
+                isPlayerSlotMarked(slot.containerSlot)
+            } else {
+                isMenuSlotMarked(slot.index)
+            }
+            if (!marked) continue
             val stampUUID = getItemUUID(stack)
             val uuid = stampUUID ?: slotLedger[ledgerPosKey(slot.index)]
             if (uuid != null && !shownThisFrame.add(uuid)) {
@@ -2172,6 +2388,32 @@ object WTFClient : ClientModInitializer {
             graphics.text(font, markerIcon, 0, 0, getMarkerColor(), true)
             pose.popMatrix()
         }
+
+        renderCarriedMarker(graphics, container, font)
+    }
+
+    // The stack on the cursor is not one of menu.slots, so nothing drew a marker
+    // on it: picking a marked box up made its icon vanish until it was put down
+    // again. Vanilla draws the carried item with its top-left at (mouse-8,
+    // mouse-8), so the same (+10, -1) offset the slot loop uses lands the icon in
+    // the same corner of the item.
+    private fun renderCarriedMarker(
+        graphics: GuiGraphicsExtractor,
+        container: net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>,
+        font: net.minecraft.client.gui.Font
+    ) {
+        if (!markedCarried || container.menu.carried.isEmpty) return
+        val mc = Minecraft.getInstance()
+        val window = mc.window
+        if (window.screenWidth == 0 || window.screenHeight == 0) return
+        val mouseX = mc.mouseHandler.xpos() * window.guiScaledWidth / window.screenWidth
+        val mouseY = mc.mouseHandler.ypos() * window.guiScaledHeight / window.screenHeight
+        val pose = graphics.pose()
+        pose.pushMatrix()
+        pose.translate(mouseX.toFloat() - 8f + 10f, mouseY.toFloat() - 8f - 1f)
+        pose.scale(0.6f)
+        graphics.text(font, markerIcon, 0, 0, getMarkerColor(), true)
+        pose.popMatrix()
     }
 
     private fun handleShulkerScreen(mc: Minecraft, level: Level, player: Player, screen: ShulkerBoxScreen) {
@@ -3023,6 +3265,12 @@ object WTFClient : ClientModInitializer {
         lastUsedBlockTick = Int.MIN_VALUE
         closeHandlerScreen = null
         dupStampPending = false
+        markedPlayerSlots.clear()
+        markerCache.clear()
+        markedMenuSlots.clear()
+        markerMenuCache.clear()
+        markerMenuId = Int.MIN_VALUE
+        markedCarried = false
         openChestIsEnderChest = false
         openChestScreenTick = 0
         prevInvShulkerCount = 0
@@ -3075,6 +3323,16 @@ object WTFClient : ClientModInitializer {
             log("load: primary unreadable, recovered from ${backup.name}")
             return
         }
+        // A leftover .tmp means the machine died between writing it and the
+        // rename - it is the newest complete save there is.
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        val salvage = if (tmp.exists()) readSave(tmp) else null
+        if (salvage != null) {
+            applySave(salvage)
+            warn("§eSave file was unreadable - recovered from an interrupted write.§f")
+            log("load: primary+backup unreadable, recovered from ${tmp.name}")
+            return
+        }
         saveBlocked = true
         resetWorldState()
         warn("§cCould not read your WTF save (and no usable backup). Marks are hidden this session and nothing will be overwritten - see ${file.path}§f")
@@ -3085,7 +3343,17 @@ object WTFClient : ClientModInitializer {
         return try {
             val json = file.readText()
             log("load: reading ${json.length} chars from ${file.name}")
-            gson.fromJson(json, ShulkerSave::class.java)
+            val parsed = gson.fromJson(json, ShulkerSave::class.java) ?: return null
+            // Gson builds this without the Kotlin constructor, so a truncated
+            // write that still parses (`{}`, `{"version":16}`) leaves the
+            // non-null fields actually null. Treat it as unreadable here instead
+            // of NPEing inside applySave, which runs outside any try.
+            @Suppress("SENSELESS_COMPARISON")
+            if (parsed.tracked_shulkers == null) {
+                log("load: ${file.name} parsed but has no tracked_shulkers")
+                return null
+            }
+            parsed
         } catch (e: Exception) {
             log("load: ${file.name} unreadable: $e")
             null
@@ -3285,10 +3553,22 @@ object WTFClient : ClientModInitializer {
             return
         }
 
-        if (screen !is net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>) {
-            return
+        // With no GUI open the key acts on the box in the main hand - which is
+        // what the in-game help has always claimed ("box in hand"), while this
+        // handler in fact required a container screen with a slot under the
+        // cursor and silently did nothing otherwise.
+        val holder = mc.player ?: return
+        val slot = when (screen) {
+            is net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*> ->
+                (screen as AbstractContainerScreenAccessor).hoveredSlot ?: return
+            null -> {
+                val selected = holder.inventory.selectedSlot
+                holder.inventoryMenu.slots.firstOrNull {
+                    it.container === holder.inventory && it.containerSlot == selected
+                } ?: return
+            }
+            else -> return
         }
-        val slot = (screen as AbstractContainerScreenAccessor).hoveredSlot ?: return
         val stack = slot.item
         log("toggle: hoveredSlot=${slot.index} x=${slot.x} y=${slot.y} container=${slot.container::class.simpleName} item=${stack.item} stamp=${getItemUUID(stack)?.take(8)}")
         if (stack.isEmpty || !isShulkerItem(stack)) {
@@ -3337,7 +3617,8 @@ object WTFClient : ClientModInitializer {
         // if this exact stamp is ALSO sitting on a different slot right now,
         // split this one off into its own fresh identity instead of sharing
         // the clone's marker (which made marking one toggle both at once).
-        val menu = (screen as net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>).menu
+        val menu = (screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>)?.menu
+            ?: holder.inventoryMenu
         val clonedElsewhere = menu.slots.any { s -> s.index != slot.index && getItemUUID(s.item) == uuid }
         if (clonedElsewhere) {
             val oldUuid = uuid
@@ -3351,6 +3632,19 @@ object WTFClient : ClientModInitializer {
             slotLedger[posKey] = uuid
             if (chestLoc.isNotEmpty()) persistedChestLedger.getOrPut(chestLoc) { mutableMapOf() }[posKey] = uuid
         }
+
+        // Marking a box that is sitting in a chest recorded the state ("ex-inv")
+        // but never where the chest was, so the list rendered the entry's
+        // location as an empty "dim:coords" and Locate had nothing to point at.
+        // The ender chest is deliberately excluded: it is a per-player inventory,
+        // not a place, and its entries carry no coordinates by design.
+        val extDim = if (isExternal && !openChestIsEnderChest) {
+            mc.level?.dimension()?.identifier()?.toString() ?: ""
+        } else ""
+        val extCoords = if (isExternal && !openChestIsEnderChest) {
+            openChestPos?.let { "${it.x},${it.y},${it.z}" } ?: ""
+        } else ""
+
 
         // Evict any duplicate uuid stamps from other chest slots now that this
         // slot is authoritatively pinned in the ledger. Stale stamps from
@@ -3377,6 +3671,8 @@ object WTFClient : ClientModInitializer {
                 from = "keybind-toggle",
                 type = shulkerType,
                 cachedContents = cachedNbt,
+                dim = extDim,
+                coords = extCoords,
                 slotIndex = if (isExternal) slot.index else -1,
                 firstSeen = System.currentTimeMillis()
             )
@@ -3388,6 +3684,10 @@ object WTFClient : ClientModInitializer {
             entry.cachedContents = chooseRicherCache(cachedNbt, entry.cachedContents)
             entry.last_update_time = System.currentTimeMillis().toString()
             entry.from = "keybind-toggle"
+            if (extCoords.isNotEmpty()) {
+                entry.dim = extDim
+                entry.coords = extCoords
+            }
             if (isExternal) entry.slotIndex = slot.index
         }
         if (newHappy) notify("§a${getMarkerIcon()}§f marked: §e${displayName}§f")
@@ -3488,6 +3788,16 @@ object WTFClient : ClientModInitializer {
     }
 
     private fun save() {
+        // The marker caches are keyed on the STACK's content hash, so marking a
+        // box with the keybind changed nothing they could see - the stack is
+        // identical, only the tracked entry's happy flag moved, and the cached
+        // "not marked" answer stood forever. Every path that changes happiness
+        // (both toggles, new entries, removals, clear-all) saves immediately
+        // after, so invalidating here covers all of them at once and cannot be
+        // forgotten by a future one.
+        markerCache.clear()
+        markerMenuCache.clear()
+
         val id = currentWorldId ?: return
         if (saveBlocked) return
         val file = getConfigFile(id)
@@ -3519,12 +3829,24 @@ object WTFClient : ClientModInitializer {
     // writeText() leaves a truncated file behind on any crash mid-write - and a
     // truncated file is exactly what load() cannot parse. Write a temp file,
     // rotate the current one to .bak, then move the temp into place.
+    //
+    // The rename alone is not enough on a power cut. Without fsync the file data
+    // sits in page cache while the rename hits the journal, so the machine comes
+    // back with a 0-byte moods.json - and because save() runs again seconds later,
+    // that empty file gets rotated into .bak too and both copies are gone. Flush
+    // the temp's contents before renaming, and flush the directory after, so the
+    // rename itself is durable.
     private fun writeAtomically(file: File, json: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         val backup = File(file.parentFile, file.name + ".bak")
         try {
-            tmp.writeText(json)
-            if (file.exists()) {
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            // A zero-length primary is the post-crash corpse of an older write.
+            // Rotating it over .bak destroys the last good copy, so don't.
+            if (file.exists() && file.length() > 0) {
                 java.nio.file.Files.move(
                     file.toPath(), backup.toPath(),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -3535,6 +3857,7 @@ object WTFClient : ClientModInitializer {
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE
             )
+            syncDir(file.parentFile)
         } catch (e: Exception) {
             // Don't leave a half-written temp lying around, and say so out loud -
             // a silently failing save is how you find out at the next login.
@@ -3542,6 +3865,19 @@ object WTFClient : ClientModInitializer {
             saveBlocked = true
             warn("§cCould not write your WTF save: $e§f")
             log("save: FAILED, saves blocked: $e")
+        }
+    }
+
+    // Renames are only durable once the directory entry is on disk. Best effort:
+    // Windows refuses to open a directory as a channel, and NTFS journals the
+    // rename anyway, so a failure here is logged and ignored.
+    private fun syncDir(dir: File) {
+        try {
+            java.nio.channels.FileChannel.open(
+                dir.toPath(), java.nio.file.StandardOpenOption.READ
+            ).use { it.force(true) }
+        } catch (e: Exception) {
+            log("save: dir sync skipped: $e")
         }
     }
 }

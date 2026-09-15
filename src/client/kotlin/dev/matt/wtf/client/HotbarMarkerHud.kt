@@ -7,6 +7,9 @@ import net.minecraft.client.DeltaTracker
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.resources.Identifier
+import net.minecraft.world.InteractionHand
+import net.minecraft.world.entity.HumanoidArm
+import net.minecraft.world.entity.player.Inventory
 
 // Same happy-marker icon shown in container/inventory screens (renderHappyMarkers
 // in WTFClient), but for the 9 hotbar slots during normal gameplay, where no
@@ -38,12 +41,33 @@ object HotbarMarkerHud : HudElement {
         val font = mc.font
 
         for (i in 0 until 9) {
-            val stack = player.inventory.getItem(i)
-            if (!WTFClient.isHotbarSlotHappy(stack)) continue
+            if (!WTFClient.isHotbarSlotHappy(i)) continue
             val slotX = hotbarLeft + i * 20 + 2
             val pose = graphics.pose()
             pose.pushMatrix()
             pose.translate(slotX + 10f, slotY - 1f)
+            pose.scale(0.6f)
+            graphics.text(font, WTFClient.getMarkerIcon(), 0, 0, WTFClient.getMarkerColor(), true)
+            pose.popMatrix()
+        }
+
+        // The offhand is not one of the nine, so the loop above never drew it.
+        // Vanilla puts it beside the hotbar on the side opposite the main hand,
+        // with the item at center - 91 - 26 (left) or center + 91 + 10 (right).
+        // ponytail: those offsets are copied from Gui rather than read from it -
+        // there is no API that exposes them. If a version moves the offhand
+        // slot, the marker moves with it only after this line is updated.
+        val offhand = player.getItemInHand(InteractionHand.OFF_HAND)
+        if (!offhand.isEmpty && WTFClient.isHotbarSlotHappy(Inventory.SLOT_OFFHAND)) {
+            val center = graphics.guiWidth() / 2
+            val offX = if (player.mainArm.opposite == HumanoidArm.LEFT) {
+                center - 91 - 26
+            } else {
+                center + 91 + 10
+            }
+            val pose = graphics.pose()
+            pose.pushMatrix()
+            pose.translate(offX + 10f, slotY - 1f)
             pose.scale(0.6f)
             graphics.text(font, WTFClient.getMarkerIcon(), 0, 0, WTFClient.getMarkerColor(), true)
             pose.popMatrix()

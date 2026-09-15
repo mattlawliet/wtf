@@ -1,5 +1,148 @@
 # Changelog
 
+## 2.4.0-proto.3
+
+Verified in the Loom dev client over one session: 46 consecutive anvil renames on
+one box with zero orphaned records, markers holding through resyncs, and the
+offhand/ender/chest moves tracked end to end.
+
+### Fixed - markers going in and out of existence
+
+- **The marker no longer blinks.** Both render paths asked the `wtf:uuid` stamp
+  at frame time. That stamp is client-only NBT: the server wipes it on every
+  resync and only a scan puts it back, and scans are throttled - the hotbar heal
+  runs once every 40 ticks. The icon therefore went dark for up to two seconds at
+  a stretch, repeatedly. Marked-ness is now resolved once per tick into a set
+  (stamp first, content fingerprint second) and render just reads it, so a
+  stripped stamp costs one tick instead of two seconds. The fingerprint is only
+  recomputed for a slot whose contents actually changed.
+- **The empty unnamed box is excluded from the fingerprint path**, since every
+  empty box of a colour shares one hash and would otherwise light up unmarked.
+- **Marking with the keybind shows the icon immediately.** The caches key on the
+  stack's content hash, and marking changes the tracked entry rather than the
+  stack, so the cached "not marked" answer stood forever. `save()` now clears
+  them, which covers every path that changes happiness at once.
+- **A box shift-clicked into a chest keeps its icon**, on the way in and on
+  reopen. Container slots were stamp-or-ledger only, so once the server stripped
+  the stamp the box was unidentifiable inside a container even though the
+  inventory could still place it by fingerprint. They now use the same per-tick
+  cache, ledger first so same-content boxes are not confused for each other.
+- **The stack on the cursor shows its marker.** It is not one of `menu.slots`, so
+  nothing drew it: picking a marked box up made the icon vanish until it was put
+  down. Works in every screen with slots.
+- **The offhand shows its marker** in the gameplay HUD, on the side opposite the
+  main hand. The hotbar element only ever looped the nine hotbar slots.
+- **Markers landed on the wrong slots in every container screen.** `Slot.index`
+  is the slot's position in the *menu*, not in the inventory, so the same
+  physical slot is 30 in the inventory screen, 57 with a chest open and 84 with a
+  large chest. A single chest therefore drew stars on empty slots and a large
+  chest drew none, while the player's own inventory - where the two spaces
+  coincide - looked perfect. Everything player-inventory-keyed now uses
+  `getContainerSlot()`.
+- The same confusion was already in `captureInventorySnapshot`,
+  `captureInventoryBySlot` and `findInventoryStackForEntry`, which built location
+  keys like `hotbar:3` out of a menu index: with a chest open, menu slot 27 became
+  `inv:19` and the hotbar fell off the end as `slot:54`. Records written while a
+  chest was open could never match their own slot again in the scan's position
+  memory.
+
+### Fixed - identity across menus
+
+- **An anvil rename no longer orphans the record.** The custom name is part of
+  the content fingerprint and the anvil result is built server-side, so a renamed
+  box matched its record by neither uuid nor hash nor name and the next scan
+  adopted it as a new entry. The name and fingerprint are now refreshed as the
+  result is taken.
+- **The click ledger can follow a box whose stamp is gone.** `resolveUUID` was
+  stamp-or-ledger only, so an unstamped box could not be tracked across any menu
+  at all - which is why the anvil produced no ledger lines whatsoever and the
+  rename bridge never ran. It now falls back to the content fingerprint, and
+  only when exactly one tracked entry matches: two boxes with identical contents
+  stay ambiguous rather than swapping identities.
+
+### Fixed - the offhand swap key
+
+- **A box swapped to the offhand from inside a container is no longer lost.**
+  A chest or ender menu has no slot for the offhand - `ChestMenu` builds the
+  container plus player inventory indices 0..35 and nothing else - but the
+  offhand swap key moves stacks in and out of it anyway. Every path that walked
+  `menu.slots` had a one-slot hole: the click ledger, both inventory snapshots,
+  and the lookup the chest-close self-correction uses. The offhand is now
+  synthesized into all four at its player-inventory index.
+- **Swapping a box out of a container no longer registers a phantom drop.** The
+  click ledger saw the slot empty with nothing gaining, concluded the stack had
+  been thrown out of the menu, and registered a drop expectation for an item
+  entity that was never going to spawn.
+- **An ender chest can report a box missing on close.** The branch was gated off
+  for ender chests entirely, so a box that left the ender by any route the mod
+  could not see stayed recorded as still being in it - forever, and the locate
+  path followed the stale record. It now runs for the ender too, still behind
+  the persisted-ledger precondition that guards ambiguous unnamed boxes, so the
+  worst case is an honest last-known mark rather than a confident wrong one.
+
+### Fixed - search
+
+- **The search stopped matching on noise.** The score was
+  `matchedChars / name.length` and anything above zero was listed, so letters
+  that happened to appear in order somewhere in a long name matched - `seo`
+  scored 0.06 against "redstone dust" and showed up. The score is now the span
+  the match had to stretch to collect the query, so a tight hit scores near 1 and
+  a scattered one collapses, with a single `MIN_MATCH` threshold at 0.5. Typos
+  and vowel-dropped abbreviations still land (`dimond` 0.86, `rdst` 0.80,
+  `dmnd` 0.57); noise does not (`ipx` 0.27, `seo` 0.11). Substring hits are
+  unaffected and still score 1.
+
+### Fixed - the keybind
+
+- **The keybind works with no GUI open**, acting on the box in the main hand.
+  It required a container screen with a slot under the cursor and returned
+  silently otherwise, while the in-game help has always claimed it works on a
+  "box in hand".
+- **Marking a box that sits in a chest records where the chest is.** The keybind
+  path set the state to `ex-inv` but never `dim`/`coords`, so the list rendered
+  an empty location and Locate had nothing to point at. Ender entries stay
+  coordinate-free, which is deliberate - an ender chest is a per-player
+  inventory, not a place.
+
+### Debug logging
+
+- **The dev client starts in verbose.** It is only ever run to watch what the mod
+  does, so there is no `/wtf debug verbose` to remember before reproducing
+  something. Release jars are unchanged: the normal jar stays quiet, the debug
+  jar still keys off its marker resource.
+- **Container moves are logged as they happen.** The state change only lands when
+  the screen closes or the next scan runs, so watching a shift-click live showed
+  nothing but a terse ledger line. Logged as `click:`, not `transition:` -
+  nothing has transitioned yet, and `CHECKLIST.md` greps that prefix for real
+  state changes.
+- **One shape for every move line**, at click time and on close alike:
+  `from > to name (uuid)`, with anything extra trailing.
+- `ShulkerGridScreen.kt` held three raw NUL bytes in a signature string, which
+  made the whole file read as binary to `grep` and `rg` - they silently skipped
+  it. Now `\u0000` escapes.
+
+## 2.4.0-proto.2
+
+### Fixed — data loss
+
+- **Power loss no longer wipes your moods.** The atomic save added in proto.1
+  renamed a temp file into place but never flushed it, so on a hard power cut
+  the filesystem came back with a 0-byte `moods.json` — the rename was in the
+  journal, the contents were still in page cache. The next save then rotated
+  that empty file into `moods.json.bak` and both copies were gone, which is the
+  "could not read your WTF save (and no usable backup)" message on the next
+  join. The temp file is now fsynced before the rename, and the directory after
+  it, so the rename itself is durable.
+- **A zero-length save is never rotated into the backup.** It is the corpse of
+  an interrupted write, not a save worth keeping.
+- **A leftover `moods.json.tmp` is used as a last-resort recovery source**,
+  after the primary and the backup. It only exists if the machine died in the
+  rename window, in which case it holds the newest complete data.
+- **A truncated-but-parseable save no longer crashes the load.** Gson builds
+  `ShulkerSave` without the Kotlin constructor, so a file like `{}` produced a
+  null `tracked_shulkers` and an NPE in `applySave()`, outside any try. It is
+  now treated as unreadable and falls through to the backup.
+
 ## 2.4.0-proto.1
 
 Prototype branch. Addresses every finding from the 2026-07-27 architectural
