@@ -842,16 +842,19 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
 
     private fun renderInfoOverlay(graphics: GuiGraphicsExtractor) {
         val toggleKey = WTFClient.getToggleHappyKeyDisplayName()
-        val toggleLine = if (toggleKey != null)
-            "§7Press §f$toggleKey §7in-game to mark/unmark a shulker."
-        else
-            "§cSet a key for §ekey.wtf.toggle_happy§c in Controls."
+        // Read against toggleHappyForHoveredSlot() on 2026-09-15 (ticket 002).
+        // The three gestures listed are the three branches that function has;
+        // it had promised a fourth (look at a placed block) that was never
+        // built and fails silently, and it had never mentioned the stack
+        // refusal, the [LK] prefix, or what cyan really means.
         val lines = listOf(
             "§eWTF Shulker Tracker §7— How to use",
             "",
             "§f1. Mark a shulker box",
-            "   §7Hold or look at a shulker box, then press §f${toggleKey ?: "§c[key not set — see Controls]§7"}§7.",
-            "   §7Works on: box in hand, box in inventory, or §fplaced block§7 you're looking at.",
+            "   §7Press §f${toggleKey ?: "§c[key not set — see Controls]§7"}§7 with the box §funder your cursor§7 in any inventory,",
+            "   §7with it in your §fmain hand§7 and no screen open, or while the box's",
+            "   §7own screen is §fopen§7 — which is how you mark a placed one.",
+            "   §7One box at a time: a stack of two or more is refused.",
             "   §7Press the same key again to unmark it.",
             "",
             "§f2. Let the mod learn its contents",
@@ -861,15 +864,17 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
             "§f3. Use the list",
             "   §7This screen shows all marked shulkers grouped by location:",
             "   §f  Orange §7= placed block  §f  Green §7= your inventory",
-            "   §f  Cyan   §7= external storage  §f  Purple §7= ender chest",
+            "   §f  Cyan   §7= left your inventory  §f  Purple §7= ender chest",
             "   §f  Orange (item) §7= on the ground",
+            "   §7Cyan covers both: sitting in a chest, and §clost track of§7.",
+            "   §7A §c[LK]§7 row is the last place it was seen, not a sighting now.",
             "   §7Click a row to preview its contents. Search by name or item.",
             "   §7Matching items highlight §agreen§7 in the preview grid.",
             "",
             "§fTop bar toggles:",
             "   §fItem Glow §7— glowing outline on ground shulker items",
             "   §fMatch %   §7— show content match score next to each row",
-            "   §fBlur      §7— blur the background behind the preview panel",
+            "   §fBlur BG   §7— blur the background behind the preview panel",
         )
         val padH = 10
         val padV = 8

@@ -2,7 +2,7 @@
 id: "002"
 title: A help text that promises a gesture we refuse to build
 type: task
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -40,3 +40,28 @@ Open inside that:
 ## Settle
 
 The overlay describes only gestures that exist, checked line by line against the handler.
+
+## Outcome 2026-09-15: whole overlay read against the code, four lies removed
+
+`renderInfoOverlay` in `ShulkerGridScreen.kt` now lists exactly the three branches
+`toggleHappyForHoveredSlot` has: the slot under the cursor in any container screen, the main
+hand with no screen open, and the box's own screen being open. That last one is the answer to
+the third bullet - a placed box **can** be marked, by opening it, and the text now says so
+instead of promising a gesture at the crosshair.
+
+The honesty pass over the rest turned up three more, none of them the reported one:
+
+- **`Blur`** in the help, **`Blur BG`** on the button it describes.
+- **The stack refusal was undocumented.** `count > 1` prints "can't mark a stack - split to a
+  single box first". Nothing told the user that before they hit it.
+- **Cyan claimed "external storage".** The section takes every `ex-inv` entry, and `scan:cleanup`
+  produces those by clearing `coords` when a box it was tracking stops being anywhere it can
+  see - "we lost it" rendered in the same colour as "it is in that chest". Now says "left your
+  inventory" with both meanings spelled out, and the `§c[LK]` prefix, which appears on these rows
+  and was explained nowhere, has a line.
+
+Colours, section grouping, the search help and the other two toggles were checked and are
+accurate; left alone. Dead `toggleLine` val (computed, never rendered) deleted with the rest.
+
+Not verified in the dev client yet: the overlay is text in a `listOf`, and the box sizes itself
+from the longest line, so the only thing a run can show is whether the new lines wrap oddly.
