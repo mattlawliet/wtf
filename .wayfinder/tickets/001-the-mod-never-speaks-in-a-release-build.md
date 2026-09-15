@@ -2,8 +2,8 @@
 id: "001"
 title: The mod never speaks in a release build
 type: task
-status: open
-assignee:
+status: closed
+assignee: claude (session 2026-09-15)
 blocked_by: []
 parent: map
 ---
@@ -42,3 +42,27 @@ Open inside that:
 
 Release-path messages print in a normal (non-debug) build, verified by running the dev client
 with debug off. State churn stays quiet. One check left behind.
+
+## Resolution (2026-09-15)
+
+**Three tiers, one printer.** `warn()` turned out never to have been gated at all, so the
+data-loss messages were already reaching users - which made the split cleaner than charted:
+
+- `notify()` - **always on.** 11 sites: marked/unmarked on all three toggle paths, "can't mark a
+  stack", "can't mark an empty unnamed box" (twice), "shulker not yet tracked", "shulker entry
+  missing".
+- `trace()` - **debug only.** 16 sites, all state the mod worked out on its own: every last-known
+  flip, `chest <- ex-inv`, `placed -> block`, the ledger move lines, the rename line.
+- `warn()` - **always on**, unchanged in behaviour. 4 sites, all data loss.
+
+All three now go through one `chat()` printer, so the Private Use Area strip cannot be forgotten
+by whichever tier a new message picks - it used to live only in `notify()`, and `warn()` (the
+messages that carry a file path) never had it. The regex is hoisted out of the call.
+
+**Verified in the dev client 2026-09-15:** the boss ran it with debug off and on - "non debug
+works debug works also". Marks and refusals print either way; the churn stays quiet with debug
+off.
+
+**The open question about `trace()` being chat at all** resolved itself by construction: every
+tier logs through `chat()`, so `trace()` is the human-readable line that sits next to the
+structured `transition:`/`close:`/`click:` entry rather than replacing it.

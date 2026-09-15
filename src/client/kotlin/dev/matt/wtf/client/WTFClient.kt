@@ -235,7 +235,7 @@ object WTFClient : ClientModInitializer {
         match.last_update_time = System.currentTimeMillis().toString()
         match.from = "spawn:drop"
         log("transition: ${match.name} (${match.uuid.take(8)}) $oldState → item from=spawn:drop")
-        if (match.happy) notify("§ainv§f → §7item§f §7(${match.name})§f")
+        if (match.happy) trace("§ainv§f → §7item§f §7(${match.name})§f")
         if (match.happy && isItemGlowEnabled()) (entity as EntityAccessor).invokeSetSharedFlag(6, true)
     }
 
@@ -296,7 +296,7 @@ object WTFClient : ClientModInitializer {
                 // grows for the whole session.
                 while (transitOrder.size > MAX_TRANSIT_SPARE) transitOrder.removeFirst()
                 log("transition: ${entry.name} (${entry.uuid.take(8)}) → inv from=$from")
-                if (entry.happy) notify("§7→ §ainv§f §7(${entry.name})§f")
+                if (entry.happy) trace("§7→ §ainv§f §7(${entry.name})§f")
                 // Refresh contentHash from inventory so ENTITY_LOAD can match on Q-drop.
                 // On a real multiplayer server the pickup packet can hand back a stack
                 // that never got our wtf:uuid stamp at all (the server doesn't echo
@@ -644,7 +644,7 @@ object WTFClient : ClientModInitializer {
         val to = label(toPos)
         if (from == to) return
         log("click: $from > $to ${entry.name} (${uuid.take(8)})")
-        if (entry.happy) notify("§7moved§f §e${entry.name}§f: $from §7→§f $to")
+        if (entry.happy) trace("§7moved§f §e${entry.name}§f: $from §7→§f $to")
     }
 
     // An anvil hands back a server-built stack: the client-only wtf:uuid stamp
@@ -662,7 +662,7 @@ object WTFClient : ClientModInitializer {
         entry.name = newName
         fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
         entry.last_update_time = System.currentTimeMillis().toString()
-        if (entry.happy) notify("\u00A7erenamed\u00A7f \u00A77(${entry.name})\u00A7f")
+        if (entry.happy) trace("\u00A7erenamed\u00A7f \u00A77(${entry.name})\u00A7f")
         save()
     }
 
@@ -1077,7 +1077,7 @@ object WTFClient : ClientModInitializer {
                 entry.type = stackType
 
                 if (oldState != chestState || oldCoords != coordStr) {
-                    if (entry.happy) notify("$notifyTag ← §a${oldState}§f §7(${entry.name})§f")
+                    if (entry.happy) trace("$notifyTag ← §a${oldState}§f §7(${entry.name})§f")
                     log("close: $oldState > $chestLoc ${entry.name} (${uuid.take(8)}) from=${entry.from} oldFrom=$oldFrom")
                 }
             }
@@ -1116,7 +1116,7 @@ object WTFClient : ClientModInitializer {
             entry.cachedContents = chooseRicherCache(serializeShulkerContents(snapshot.stack), entry.cachedContents)
             fingerprintFromItem(snapshot.stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
             log("close: ${snapshot.locKey} > $chestLoc (last-known) ${entry.name} (${uuid.take(8)}) source slot changed, absent from final chest scan")
-            if (entry.happy) notify("§ainv§f → §cchest LK§f §7(${entry.name})§f")
+            if (entry.happy) trace("§ainv§f → §cchest LK§f §7(${entry.name})§f")
             corrected = true
         }
 
@@ -1141,7 +1141,7 @@ object WTFClient : ClientModInitializer {
                         fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
                         log("close: $chestLoc > $locKey ${entry.name} (${entry.uuid.take(8)}) lastKnown=$wasLK")
                         if (entry.happy) {
-                            if (wasLK) notify("§c[LK]§f → §ainv§f §7(${entry.name})§f") else notify("§echest§f → §ainv§f §7(${entry.name})§f")
+                            if (wasLK) trace("§c[LK]§f → §ainv§f §7(${entry.name})§f") else trace("§echest§f → §ainv§f §7(${entry.name})§f")
                         }
                         corrected = true
                     } else if (!entry.lastKnown && tickCounter - openChestScreenTick >= MIN_CHEST_SCAN_TICKS &&
@@ -1609,7 +1609,7 @@ object WTFClient : ClientModInitializer {
                         shulker.last_update_time = System.currentTimeMillis().toString()
                         shulker.from = "tick:found_entity"
                         log("block -> item: found entity ${found.id} for shulker ${shulker.name} (uuid=${pending.uuid})")
-                        if (shulker.happy) notify("§eblock§f → §7item§f §7(${shulker.name})§f")
+                        if (shulker.happy) trace("§eblock§f → §7item§f §7(${shulker.name})§f")
                         claimedEntityIds.add(found.id)
                         if (shulker.happy && isItemGlowEnabled()) (found as EntityAccessor).invokeSetSharedFlag(6, true)
                     }
@@ -1798,7 +1798,7 @@ object WTFClient : ClientModInitializer {
                     shulker.last_update_time = System.currentTimeMillis().toString()
                     shulker.from = "tick:item_vanished"
                     log("transition: ${shulker.name} (${shulker.uuid.take(8)}) item → ex-inv from=tick:item_vanished lastKnown=true coords=${shulker.coords}")
-                    if (shulker.happy) notify("§7item§f → §c[LK]§f §7(${shulker.name})§f")
+                    if (shulker.happy) trace("§7item§f → §c[LK]§f §7(${shulker.name})§f")
                     vanishChanged = true
                 }
                 if (vanishChanged) save()
@@ -2450,7 +2450,7 @@ object WTFClient : ClientModInitializer {
                     entry.dim = dimStr
                     entry.last_update_time = System.currentTimeMillis().toString()
                     entry.from = "hss:update (uuid)"
-                    if (entry.happy) notify("§aupdated§f shulker: §e${entry.name}§f")
+                    if (entry.happy) trace("§aupdated§f shulker: §e${entry.name}§f")
                 }
                 beUUID
             }
@@ -2472,7 +2472,7 @@ object WTFClient : ClientModInitializer {
                 hashMatch.dim = dimStr
                 hashMatch.last_update_time = System.currentTimeMillis().toString()
                 hashMatch.from = "hss:hash_match"
-                if (hashMatch.happy) notify("§amatch§f → §eblock§f §7(${hashMatch.name})§7")
+                if (hashMatch.happy) trace("§amatch§f → §eblock§f §7(${hashMatch.name})§7")
                 currentKey = hashMatch.uuid
                 log("handleShulkerScreen: hash-matched key=$currentKey")
             } else {
@@ -2493,7 +2493,7 @@ object WTFClient : ClientModInitializer {
                     nameMatch.lastKnown = false
                     nameMatch.last_update_time = System.currentTimeMillis().toString()
                     nameMatch.from = "hss:name_match"
-                    notify("§amatch§f → §eblock§f §7(${nameMatch.name})§7 §7(contents changed)")
+                    trace("§amatch§f → §eblock§f §7(${nameMatch.name})§7 §7(contents changed)")
                     currentKey = nameMatch.uuid
                     log("handleShulkerScreen: name-matched key=$currentKey (contents changed)")
                 } else {
@@ -2728,7 +2728,7 @@ object WTFClient : ClientModInitializer {
                     entry.from = "scan:uuid"
                     entry.contentHash = ss.third
                     entry.lastKnown = false
-                    if (wasLK && entry.happy) notify("§c[LK]§f → §ainv§f §7(${entry.name})§f")
+                    if (wasLK && entry.happy) trace("§c[LK]§f → §ainv§f §7(${entry.name})§f")
                     changed = true
                 } else {
                     log("transition: ${entry.name} (${uuid.take(8)}) inv → inv from=scan:uuid (noop)")
@@ -2882,7 +2882,7 @@ object WTFClient : ClientModInitializer {
                     recoveryMatch.last_update_time = System.currentTimeMillis().toString()
                     recoveryMatch.from = "scan:ex_inv_recovery"
                     recoveryMatch.lastKnown = false
-                    if (wasLK && recoveryMatch.happy) notify("§c[LK]§f → §ainv§f §7(${recoveryMatch.name})§f")
+                    if (wasLK && recoveryMatch.happy) trace("§c[LK]§f → §ainv§f §7(${recoveryMatch.name})§f")
                     foundUUIDs.add(recoveryMatch.uuid)
                     transitOrder.remove(recoveryMatch.uuid)
                     changed = true
@@ -3029,7 +3029,7 @@ object WTFClient : ClientModInitializer {
             entry.type = type
             entry.cachedContents = cachedNbt
             entry.from = "place"
-            if (entry.happy) notify("§aplaced§f → §eblock§f §7(${entry.name})§f")
+            if (entry.happy) trace("§aplaced§f → §eblock§f §7(${entry.name})§f")
         }
         
         log("transition: $displayName (${finalUUID.take(8)}) ${entry?.state ?: "new"} → block from=${if (entry == null) "place:new" else "place:existing"} slot=$locKey")
@@ -3419,15 +3419,9 @@ object WTFClient : ClientModInitializer {
 
     // Chat is the only channel a normal (non-debug) user ever sees. log() alone
     // is a no-op for them, which is how a corrupt save used to vanish silently.
-    private fun warn(msg: String) {
-        try {
-            Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(
-                Component.literal("§7[§fWTF§f] $msg")
-            )
-        } catch (e: Exception) {
-            log("warn: could not reach chat: $e")
-        }
-    }
+    // Something went wrong with the user's data and they have to know, whether
+    // or not they were doing anything at the time. Never gated.
+    private fun warn(msg: String) = chat(msg)
 
     // CompoundTag.getString returns Optional<String> on some versions and a bare
     // String on others, and this file has to build against both. Read it once,
@@ -3738,13 +3732,36 @@ object WTFClient : ClientModInitializer {
         logBytesWritten += msg.toByteArray(Charsets.UTF_8).size + 1
     }
 
-    private fun notify(msg: String) {
-        if (!debugMode) return
-        // Strip Private Use Area chars: some resource packs (e.g. Redstone Tweaks)
-        // map these to large guide-table bitmaps, blowing up chat if present in item names.
-        val sanitized = msg.replace(Regex("[\\uE000-\\uF8FF]"), "")
-        Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(Component.literal("§7[§fWTF§7] §f$sanitized"))
+    // Strip Private Use Area chars: some resource packs (e.g. Redstone Tweaks)
+    // map these to large guide-table bitmaps, blowing up chat if present in item names.
+    private val PUA = Regex("[\\uE000-\\uF8FF]")
+
+    // The one chat printer. Every tier below goes through it, so the sanitizer
+    // cannot be forgotten by whichever tier a new message picks.
+    private fun chat(msg: String) {
+        try {
+            Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(
+                Component.literal("§7[§fWTF§7] §f${msg.replace(PUA, "")}")
+            )
+        } catch (e: Exception) {
+            log("chat: could not reach chat: $e")
+        }
         log(msg)
+    }
+
+    // The user did this, or was refused it. ALWAYS ON, release included: a
+    // refusal nobody sees is indistinguishable from a broken keybind, which is
+    // exactly how "can't mark a stack" read as a dead keybind for a whole
+    // release line. Anything that fires without the user acting belongs in
+    // trace() below, or in warn() if losing it would cost them data.
+    private fun notify(msg: String) = chat(msg)
+
+    // State the mod worked out on its own, that nobody asked to hear about:
+    // "chest <- ex-inv" on every container close, every last-known flip, every
+    // ledger move. Useful while watching the mod work, noise during play.
+    private fun trace(msg: String) {
+        if (!debugMode) return
+        chat(msg)
     }
 
     private fun serializeShulkerContents(stack: ItemStack): ByteArray? {

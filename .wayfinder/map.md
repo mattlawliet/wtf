@@ -64,7 +64,11 @@ most of the potential pile.
 
 <!-- one line per closed ticket -->
 
-_Nothing resolved yet - the map was charted 2026-09-15._
+- **[The mod never speaks in a release build](tickets/001-the-mod-never-speaks-in-a-release-build.md):
+  three tiers through one printer.** `notify()` (11 sites: marks and refusals) and `warn()`
+  (4 sites, data loss - it was never gated in the first place) always print; `trace()` (16 sites
+  of state churn) stays debug-only. One `chat()` printer now owns the Private Use Area strip,
+  which previously existed only on the `notify()` path. Verified with debug both off and on.
 
 ## Not yet specified
 
