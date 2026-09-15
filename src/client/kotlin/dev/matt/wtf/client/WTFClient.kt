@@ -2240,6 +2240,10 @@ object WTFClient : ClientModInitializer {
     private val markedPlayerSlots = mutableSetOf<Int>()
     private var markedCarried = false
 
+    // The cursor is not an inventory slot, but it goes through the same
+    // resolution, so it rides along under an index no real slot can have.
+    private const val CURSOR_SLOT = -1
+
     // Same idea for the slots of whatever container is open, keyed in that
     // menu's own index space. Without this, a box shift-clicked into a chest
     // after the server had stripped its stamp rendered no icon at all - the
@@ -2252,10 +2256,24 @@ object WTFClient : ClientModInitializer {
 
     private fun refreshMarkerCache(player: Player) {
         markedPlayerSlots.clear()
-        // uuids a stamped stack has already accounted for, so the count-based pass
-        // below cannot hand the same marked entry to a second stack.
+        // uuids a stamped stack has already accounted for, so the passes below
+        // cannot hand the same marked entry to a second stack.
         val claimed = mutableSetOf<String>()
+        // Stacks whose stamp the server has just wiped, by inventory index. The
+        // cursor joins them as CURSOR_SLOT rather than carrying its own half-copy
+        // of the resolution, which is how it ended up with neither the empty-box
+        // guard nor a way to be reached when it was the only unstamped stack.
         val unstamped = mutableListOf<Pair<Int, ItemStack>>()
+
+        val carried = player.containerMenu.carried
+        val carriedEntry = if (carried.isEmpty || !isTrackableShulker(carried)) null
+            else getItemUUID(carried)?.let { trackedShulkers[it] }
+        markedCarried = carriedEntry?.happy == true
+        when {
+            carriedEntry != null -> claimed.add(carriedEntry.uuid)
+            !carried.isEmpty && isTrackableShulker(carried) -> unstamped.add(CURSOR_SLOT to carried)
+        }
+
         val invMenu = player.inventoryMenu
         for (slot in invMenu.slots) {
             if (slot.container !== player.inventory) continue
@@ -2276,39 +2294,23 @@ object WTFClient : ClientModInitializer {
             }
         }
 
-        val carried = player.containerMenu.carried
-        val carriedEntry = if (carried.isEmpty || !isTrackableShulker(carried)) null
-            else getItemUUID(carried)?.let { trackedShulkers[it] }
-        markedCarried = carriedEntry?.happy == true
-        if (carriedEntry != null) claimed.add(carriedEntry.uuid)
-
-        // Everything left is a stack whose stamp the server has just wiped, and
-        // content is all that is left to go on. Content is not identity, so this
-        // used to be all-or-nothing: with three identical boxes and one of them
-        // marked, opening any chest resynced the inventory and lit up ALL THREE
-        // until the next scan re-stamped them. Allocate by COUNT instead - one
-        // marked entry with this fingerprint still unaccounted for means exactly
-        // one of these stacks gets the marker. It may briefly be the wrong twin,
-        // which nobody can tell apart anyway; the number is right, and the number
-        // is what the eye actually reads.
         if (unstamped.isNotEmpty()) {
-            val unaccounted = trackedShulkers.values
-                .filter { it.happy && it.uuid !in claimed && it.contentHash.isNotEmpty() }
-                .groupingBy { it.contentHash }
-                .eachCount()
-                .toMutableMap()
-            for ((invIndex, stack) in unstamped.sortedBy { it.first }) {
-                val fp = fingerprintFromItem(stack) ?: continue
-                if (fp.isEmpty()) continue
-                if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) continue
-                val left = unaccounted[fp] ?: 0
-                if (left <= 0) continue
-                unaccounted[fp] = left - 1
-                markedPlayerSlots.add(invIndex)
+            val stackAt = unstamped.toMap()
+            val awarded = allocateMarkers(
+                unstamped.map { (i, _) -> i to if (i == CURSOR_SLOT) "cursor" else inventorySlotToKey(i) },
+                trackedShulkers.values.filter { it.happy }.map { e ->
+                    MarkerEntry(e.uuid, e.coords.takeIf { e.state == "inv" }, e.contentHash)
+                },
+                claimed,
+            ) { index ->
+                val stack = stackAt.getValue(index)
+                // Every empty unnamed box of a colour shares one hash, so counting
+                // over it would mark boxes that were never marked.
+                val generic = genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())
+                fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() && it != generic }
             }
-            if (carriedEntry == null && !carried.isEmpty && isTrackableShulker(carried)) {
-                val fp = fingerprintFromItem(carried)
-                if (fp != null && (unaccounted[fp] ?: 0) > 0) markedCarried = true
+            for (i in awarded) {
+                if (i == CURSOR_SLOT) markedCarried = true else markedPlayerSlots.add(i)
             }
         }
 
@@ -4076,6 +4078,67 @@ internal fun inventorySlotToKey(index: Int): String {
         40 -> "offhand"
         else -> "slot:$index"
     }
+}
+
+// A marked entry, as the marker allocation needs it: where it last remembered
+// being in the inventory (null if it is not in the inventory at all), and what
+// its contents hash to.
+data class MarkerEntry(val uuid: String, val inventorySlotKey: String?, val contentHash: String)
+
+// Which of the player's stacks wear a marker, when the server has just wiped
+// their wtf:uuid stamps and nothing can answer for itself. Free of Minecraft
+// types on purpose - this is the part with a rule in it, so it is the part
+// worth testing (MarkerAllocationTest).
+//
+// Pass A is position memory, the same authority the scan's pass 0 uses: an
+// entry that says it is in the inventory AT THIS SLOT owns the stack sitting
+// there. Without it, closing a chest flashed the marker onto whichever twin
+// sat lowest until the next scan moved it back.
+//
+// Pass B has only content left, and content is not identity - so it allocates
+// by COUNT rather than matching: one marked entry with this fingerprint still
+// unaccounted for means exactly one stack gets the marker. It may sit on the
+// wrong twin, which nobody can tell apart anyway; the number is right, and the
+// number is what the eye reads. Deciding per stack instead lit up ALL of a set
+// of identical boxes whenever one of them was marked.
+//
+// `fingerprint` is only asked about stacks pass A did not resolve, and returns
+// null for a stack whose hash cannot identify anything (an empty box, whose
+// hash every empty box of that colour shares).
+fun allocateMarkers(
+    candidates: List<Pair<Int, String>>,
+    entries: List<MarkerEntry>,
+    claimed: Set<String>,
+    fingerprint: (Int) -> String?,
+): Set<Int> {
+    val taken = claimed.toMutableSet()
+    val awarded = mutableSetOf<Int>()
+    val leftovers = mutableListOf<Int>()
+
+    for ((index, slotKey) in candidates.sortedBy { it.first }) {
+        val remembered = entries.firstOrNull { it.inventorySlotKey == slotKey && it.uuid !in taken }
+        if (remembered == null) {
+            leftovers.add(index)
+            continue
+        }
+        taken.add(remembered.uuid)
+        awarded.add(index)
+    }
+    if (leftovers.isEmpty()) return awarded
+
+    val unaccounted = entries
+        .filter { it.uuid !in taken && it.contentHash.isNotEmpty() }
+        .groupingBy { it.contentHash }
+        .eachCount()
+        .toMutableMap()
+    for (index in leftovers) {
+        val fp = fingerprint(index) ?: continue
+        val left = unaccounted[fp] ?: 0
+        if (left <= 0) continue
+        unaccounted[fp] = left - 1
+        awarded.add(index)
+    }
+    return awarded
 }
 
 internal fun keyToLabel(key: String): String {

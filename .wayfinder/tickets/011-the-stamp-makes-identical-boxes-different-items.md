@@ -2,7 +2,7 @@
 id: "011"
 title: The stamp makes identical boxes different items
 type: grilling
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -125,3 +125,20 @@ both are right whether or not boxes are stamped:
 If this is revisited, the order is inverted: give the identity system a key that does not live on
 the item **first** (the ledger and position memory are most of one already), and only then stop
 stamping.
+
+## Closed 2026-09-15: the accepted limitation, plus the three fixes it forced
+
+Option 3 stands: every box carries a stamp, and a marked box therefore does not group with its
+identical twins under a mass-move gesture. Revisiting it needs a key that does not live on the
+item, built **first**.
+
+What the attempt and its revert left behind, all four verified or tested:
+
+- markers **allocated by count** rather than decided per stack, so one marked entry lights one
+  box instead of every twin (`ae51358`);
+- the cursor resolved through the same passes as an inventory slot, which is how it got both the
+  empty-box guard it was missing and a way to be reached when it was the only unstamped stack;
+- **position memory first**: an entry that remembers being in the inventory at a slot owns the
+  stack sitting there, before any content counting. Demonstrated in the dev client - closing and
+  reopening a chest no longer flashes the marker onto a twin on the way back;
+- `allocateMarkers` extracted free of Minecraft types, with `MarkerAllocationTest` (12 cases).
