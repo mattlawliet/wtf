@@ -3608,37 +3608,19 @@ object WTFClient : ClientModInitializer {
         }
     }
 
-    // ONLY MARKED BOXES CARRY A STAMP.
+    // Every tracked box carries a stamp, marked or not.
     //
-    // The stamp is a unique string written into the stack's custom_data, and
-    // client-side item matching compares the whole component patch: malilib uses
-    // ItemStack.isSameItemSameComponents, vanilla's double-click gather does the
-    // same. So a stamp makes two physically identical boxes into two different
-    // items, and itemscroller's move-matching moves one box where it should move
-    // three. That is a real cost paid by every box the mod has ever seen.
-    //
-    // A stamp buys three things: identity through a contents change (the
-    // fingerprint moves, the stamp does not), telling apart two identical boxes,
-    // and an exact lookup instead of a hash. None of those are worth anything for
-    // a box the player never marked - it has no marker, no row in the list and
-    // nothing to locate - so unmarked boxes now go unstamped and match each other
-    // like any other item. Marked boxes are unchanged.
-    //
-    // Enforced here rather than at the twenty call sites, so a new one cannot
-    // forget. Passing an unmarked uuid REMOVES any stamp the stack still carries,
-    // which is what heals boxes stamped by earlier versions.
+    // Stamping only marked boxes was tried on 2026-09-15 and reverted the same
+    // morning - see .wayfinder/tickets/011. The cost it was paying for is real
+    // (client-side matching compares the whole component patch, so a per-box stamp
+    // makes identical boxes into different items and itemscroller's move-matching
+    // moves one where it should move three), but every other part of identity
+    // treats the stamp as the primary key: position memory rewrites it, the
+    // duplicate eviction splits on it, the toggle reads it. Without it those
+    // passes fought each other - 284 position-memory rewrites in one session, a
+    // marker that faded, twins that lit up, and 28 tracked entries where there
+    // should have been 9.
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
-        if (trackedShulkers[uuid]?.happy != true) {
-            // Never strip a MARKED box's stamp to satisfy an unmarked entry. The
-            // position-memory pass hands whatever stack sits in a remembered slot
-            // the uuid it remembers there, and with identical boxes that stack can
-            // be the marked one - stripping it made the marker fade out until the
-            // next scan put it back.
-            val current = getItemUUID(stack)
-            if (current != null && trackedShulkers[current]?.happy == true) return
-            stripItemUUID(stack)
-            return
-        }
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY
         val tag = current.copyTag()
         val existing = tagString(tag, "wtf:uuid")
@@ -3828,12 +3810,6 @@ object WTFClient : ClientModInitializer {
             }
             if (isExternal) entry.slotIndex = slot.index
         }
-        // The stamp follows the mark, and injectItemUUID refuses to write one for
-        // an unmarked entry - so this has to run after happy has flipped, not
-        // before. Unmarking strips it, which puts the box back in the pool that
-        // mass-move gestures can match against.
-        if (newHappy) injectItemUUID(stack, uuid) else stripItemUUID(stack)
-
         if (newHappy) notify("§a${getMarkerIcon()}§f marked: §e${displayName}§f")
         else notify("§7☹§f unmarked: §e${displayName}§f")
         save()

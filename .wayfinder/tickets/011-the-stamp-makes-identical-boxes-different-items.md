@@ -86,3 +86,42 @@ Setup, pasted into chat:
 
 Churn check afterwards: `scan: new shulker discovered` should not keep appearing for boxes that
 have been sitting still, and `trackedShulkers=` should not climb every scan.
+
+## Outcome 2026-09-15: option 1 tried, reverted the same morning
+
+Stamping only marked boxes was implemented, tested in the dev client against
+itemscroller, and **reverted**. It worked for the thing it was aimed at - three identical
+unmarked boxes moved together again - and broke three others, each one a place that had been
+leaning on the stamp without saying so:
+
+1. **The marker appeared on all three boxes.** With no stamp on the twins, the marker's
+   fingerprint fallback answered "does any marked entry have this hash", which is true for every
+   identical box.
+2. **Marking a twin minted a second entry.** `ensureItemUUID` on an unstamped stack generates a
+   fresh uuid, so the keybind created a new marked record beside the one that already owned that
+   slot - marking looked like it did nothing and unmarking took several presses, each toggling a
+   different duplicate. The session ended with **28 tracked entries and 17 marked**, from a
+   starting 9.
+3. **Position memory looped forever.** Pass 0 writes the uuid it remembers for a slot; the guard
+   stripped instead of writing; the stamp still did not match; it retried every scan. **284
+   rewrites in one session**, and a marker that faded out whenever the stripped stack was the
+   marked one.
+
+The lesson is the ticket's real answer: **the stamp is the primary key of the whole identity
+system**, not a convenience on top of it. Position memory rewrites it, duplicate eviction splits
+on it, the toggle reads it, the ledger re-applies it. Removing it from most boxes is an
+architectural change, not a flag.
+
+**Landed as option 3 for now: accept the limitation.** Marked boxes do not group with their
+identical twins under mass-move gestures. The two fixes the attempt produced were kept, because
+both are right whether or not boxes are stamped:
+
+- a stack in the player's inventory shows the marker only when a marked entry says it is in the
+  inventory **at that slot** - content is not identity, and the old content-only rule lit up
+  twins whenever the marked box was in a chest;
+- the keybind adopts the entry already recorded at a slot instead of minting a new uuid when the
+  stack has no stamp, which is what happens whenever the server has wiped one.
+
+If this is revisited, the order is inverted: give the identity system a key that does not live on
+the item **first** (the ledger and position memory are most of one already), and only then stop
+stamping.
