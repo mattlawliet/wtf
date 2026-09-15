@@ -2327,16 +2327,19 @@ object WTFClient : ClientModInitializer {
         if (candidates.isEmpty()) return false
 
         // CONTENT IS NOT IDENTITY. Three identical boxes share one fingerprint, so
-        // "some marked entry has this hash" was true for all three of them and the
-        // marker appeared on boxes that were never marked - which is what stamping
-        // every box used to hide. When a marked entry knows which slot it is in,
-        // that slot is the only one allowed to show the marker.
-        val positioned = candidates.filter { it.state == "inv" && it.coords.isNotEmpty() }
-        if (positioned.isNotEmpty()) {
-            return locKey != null && positioned.any { it.coords == locKey }
+        // "some marked entry has this hash" is true for all three - that lit up
+        // boxes that were never marked, and kept doing it once the marked box was
+        // in a chest, because then no entry was in the inventory to compete.
+        //
+        // In the player's inventory (and on the cursor) the slot IS the identity:
+        // a stack shows the marker only when a marked entry says it is in the
+        // inventory at exactly this slot. If the marked box is in a chest, nothing
+        // in the inventory can be it, and the answer is no.
+        if (locKey != null) {
+            return candidates.any { it.state == "inv" && it.coords == locKey }
         }
-        // Nothing knows where it is (just picked up, or sitting in a container):
-        // content is all there is, so claim it only when it cannot be confused.
+        // A container slot, where the ledger has already had its say: content is
+        // all that is left, so claim it only when it cannot be confused.
         return candidates.size == 1
     }
 
@@ -3626,6 +3629,13 @@ object WTFClient : ClientModInitializer {
     // which is what heals boxes stamped by earlier versions.
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
         if (trackedShulkers[uuid]?.happy != true) {
+            // Never strip a MARKED box's stamp to satisfy an unmarked entry. The
+            // position-memory pass hands whatever stack sits in a remembered slot
+            // the uuid it remembers there, and with identical boxes that stack can
+            // be the marked one - stripping it made the marker fade out until the
+            // next scan put it back.
+            val current = getItemUUID(stack)
+            if (current != null && trackedShulkers[current]?.happy == true) return
             stripItemUUID(stack)
             return
         }
