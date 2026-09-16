@@ -2,7 +2,7 @@
 id: "007"
 title: Record the checklist
 type: task
-status: open
+status: closed
 assignee:
 blocked_by: ["006"]
 parent: map
@@ -39,3 +39,42 @@ Open inside that:
 
 Sixteen scenarios run, each with a pass/fail and the `transition:`/`close:` lines that prove it,
 written into `CHECKLIST.md`'s table.
+
+## Closed 2026-09-16: 15 pass, 1 blocked
+
+Run against a dedicated server (`./gradlew runServer`, flat/creative/offline, driven from a FIFO
+on its stdin so setup came from the console rather than by hand). Both tables in `CHECKLIST.md`
+are filled in with the lines that prove each row.
+
+Run **out of order** - this ticket was blocked by the triage, and the boss chose to run it first.
+That turned out to matter: five of the seven potential items in
+[Triage the potential pile](006-triage-the-potential-pile.md) are about identity paths this run
+exercised directly, so the triage now has evidence instead of speculation.
+
+**Every failure was in what the mod records, never in what it does.** The state machine was
+correct in all sixteen; what kept breaking was the ability to prove it.
+
+Five defects, all fixed:
+
+- the place path read `entry.state` *after* overwriting it, so it could only ever print
+  `block → block` - scenario 1's opening line said nothing had happened (`6d6fa97`);
+- `transferToInv` left the from-state out of its format string entirely (`6d6fa97`);
+- breaking a placed box changed state and logged it outside the `transition:` format, so
+  scenario 2 could not pass however correctly the mod behaved (`5b68aff`);
+- `lastLocation` was hand-built at nine sites and one of them checked whether there was a
+  location, so entries stored a bare `minecraft:overworld:` (`5b68aff`);
+- **the screen lifecycle** (`71b3f7e`): Fabric recreates its screen events on every `init()`, so
+  the `firstInit` guard registered the close handler once and the first window resize deleted it -
+  `handleChestClosed` stopped running and chest ledgers stopped committing, silently, for the rest
+  of the session. The same swap fixed `handleChestScreen` re-resolving the open container from
+  `mc.hitResult` on every re-init: 549 of 566 calls had been resolving that way, against 6 of 6
+  from the recorded click afterwards.
+
+Six expectations were wrong and are corrected in the rows. `from=block_break` does not exist
+anywhere in the mod. A gate whose expected output the code cannot produce certifies nothing, so
+these mattered as much as the pass/fail column.
+
+Item 14 (ender chest under latency) is the one blocked: `tc netem` on loopback needs root. Its
+hazard - the container re-identifying itself from the crosshair - was found and fixed by item 13
+anyway, so what remains is confirmation under real latency, which belongs with
+[Ship it into the instance](008-ship-it-into-the-instance.md).

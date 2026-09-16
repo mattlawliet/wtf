@@ -104,6 +104,15 @@ most of the potential pile.
   Whether that reasoning holds for the scan's hash match, which still excludes `ex-inv`
   altogether, is not settled.
 
+- **[Record the checklist](tickets/007-record-the-checklist.md): 15 of 16 pass, 1 blocked on root.**
+  The map's verification gate, run against a dedicated server and written into `CHECKLIST.md`'s
+  tables, which had never had a row filled in. Run out of order - ahead of the triage - and that
+  helped: five of the seven potential items are about paths this exercised directly, so the triage
+  now has evidence rather than speculation. Five defects found and fixed, six expected log lines
+  corrected (one named a `from=` value that does not exist in the mod). **Every failure was in
+  what the mod records, never in what it does** - including a screen-lifecycle bug that silently
+  stopped every chest close from committing after the first window resize.
+
 ## Not yet specified
 
 - **Whatever the triage promotes.** Six of the seven potential items may come back as fix
