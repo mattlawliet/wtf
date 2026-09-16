@@ -675,6 +675,10 @@ object WTFClient : ClientModInitializer {
         val fp = fingerprintFromItem(stack) ?: return null
         if (fp.isEmpty()) return null
         if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return null
+        // singleOrNull, never firstOrNull: a hash shared by three entries resolves
+        // to nothing rather than to whichever one iteration happened to reach
+        // first. This is the click ledger's last resort, and what it writes is
+        // recorded, not redrawn - see ticket 010 for why that side refuses.
         return trackedShulkers.values.filter { it.contentHash == fp }.singleOrNull()?.uuid
     }
 
@@ -2861,6 +2865,12 @@ object WTFClient : ClientModInitializer {
             // empty-box hashes - shared by every unnamed empty box of this
             // color, so matching on them would stamp two distinct physical
             // stacks with the same uuid (see genericEmptyHash).
+            // "ex-inv" is missing from that state list on purpose: an entry that
+            // has been declared gone is not hash-matched back, because content is
+            // not identity and several identical boxes would hand each other's
+            // histories around. Recovery from ex-inv happens below, and only on
+            // an exact slot or a single candidate. Decided in ticket 010 - guess
+            // where the answer is recomputed, refuse where it is recorded.
             val match = if (hash == genericEmptyHash(stackType)) null else {
                 val hashCandidates = trackedShulkers.values.filter {
                     it.uuid !in foundUUIDs && it.contentHash == hash && (it.state == "inv" || it.state == "item" || it.state == "enderchest" || it.state == "block")
