@@ -618,15 +618,38 @@ object WTFClient : ClientModInitializer {
         // - both of them look like a source and a destination to each other. F
         // twice with a marked box was losing a whole half of the exchange and then
         // pairing the leftovers across each other on the next press.
-        val swapPair: Pair<String, String>? = if (!swap || slotId < 0 || player == null) null else {
-            fun playerSlotPos(containerSlot: Int) = menu.slots
-                .firstOrNull { it.container === player.inventory && it.containerSlot == containerSlot }
-                ?.let { ledgerPosKey(it.index) }
-            // The offhand is not a slot in a chest menu, and captureMenuShulkers
-            // synthesizes it under OFFHAND_POS there - match that spelling.
-            val other = if (button == OFFHAND_SLOT) playerSlotPos(OFFHAND_SLOT) ?: OFFHAND_POS
-                        else playerSlotPos(button)
-            other?.let { ledgerPosKey(slotId) to it }
+        val swapPair: Pair<String, String>? = when {
+            slotId < 0 || player == null -> null
+            swap -> {
+                fun playerSlotPos(containerSlot: Int) = menu.slots
+                    .firstOrNull { it.container === player.inventory && it.containerSlot == containerSlot }
+                    ?.let { ledgerPosKey(it.index) }
+                // The offhand is not a slot in a chest menu, and captureMenuShulkers
+                // synthesizes it under OFFHAND_POS there - match that spelling.
+                val other = if (button == OFFHAND_SLOT) playerSlotPos(OFFHAND_SLOT) ?: OFFHAND_POS
+                            else playerSlotPos(button)
+                other?.let { ledgerPosKey(slotId) to it }
+            }
+            // Dropping a held stack onto an OCCUPIED slot moves two stacks as
+            // well - the slot's box comes back to the cursor - but vanilla calls
+            // that a PICKUP, not a SWAP, so it fell through to the before/after
+            // heuristics that cannot resolve a two-stack move. The displaced half
+            // was simply never recorded: its record went on claiming a slot
+            // another box now held, the scan found the other box there, and
+            // cleanup declared the first one gone. Its marker died with it and
+            // came back only until the next scan.
+            //
+            // No guessing needed - a slot that held a shulker before the click and
+            // holds a different one after, with a shulker on the cursor to begin
+            // with, has exchanged with the cursor by definition.
+            else -> {
+                val slotPos = ledgerPosKey(slotId)
+                val displaced = pre[slotPos]
+                val landed = post[slotPos]
+                if (displaced != null && pre["cursor"] != null &&
+                    landed != null && !sameStack(displaced, landed)
+                ) slotPos to "cursor" else null
+            }
         }
 
         for ((fromPos, oldStack) in lost) {
