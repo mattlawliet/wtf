@@ -1231,7 +1231,7 @@ object WTFClient : ClientModInitializer {
                 val oldFrom = entry.from
 
                 if (!openChestIsEnderChest && (oldCoords != coordStr || entry.dim != dimStr)) {
-                    entry.lastLocation = "${entry.dim}:${oldCoords}"
+                    entry.lastLocation = lastLocationOf(entry.dim, oldCoords)
                 }
                 entry.state = chestState
                 entry.lastKnown = false
@@ -1274,7 +1274,7 @@ object WTFClient : ClientModInitializer {
             }
 
             val oldCoords = entry.coords
-            entry.lastLocation = "${entry.dim}:$oldCoords"
+            entry.lastLocation = lastLocationOf(entry.dim, oldCoords)
             entry.state = "ex-inv"
             entry.lastKnown = true
             entry.entity_id = ""
@@ -1298,7 +1298,7 @@ object WTFClient : ClientModInitializer {
                         val (locKey, stack) = invMatch
                         val wasLK = entry.lastKnown
                         injectItemUUID(stack, entry.uuid)
-                        entry.lastLocation = "${entry.dim}:${entry.coords}"
+                        entry.lastLocation = lastLocationOf(entry.dim, entry.coords)
                         entry.state = "inv"
                         entry.lastKnown = false
                         entry.entity_id = ""
@@ -1321,7 +1321,7 @@ object WTFClient : ClientModInitializer {
                         // so leave state unchanged rather than marking it last-known.
                         log("close: $chestLoc > (gone) ${entry.name} (${entry.uuid.take(8)}) no longer in chest, marking last-known")
                         entry.lastKnown = true
-                        entry.lastLocation = "${entry.dim}:${entry.coords}"
+                        entry.lastLocation = lastLocationOf(entry.dim, entry.coords)
                         entry.last_update_time = System.currentTimeMillis().toString()
                         entry.from = "chest:missing_on_close"
                         corrected = true
@@ -1771,13 +1771,19 @@ object WTFClient : ClientModInitializer {
                 if (found != null) {
                     val shulker = trackedShulkers[pending.uuid]
                     if (shulker != null) {
+                        // Captured before the write, and printed in the canonical
+                        // format. This changed state and announced it only as
+                        // "block -> item: found entity ...", which CHECKLIST.md's
+                        // grep does not match - so breaking a placed box looked
+                        // like nothing had happened, and scenario 2 could not pass.
+                        val oldState = shulker.state
                         shulker.state = "item"
                         shulker.entity_id = found.id.toString()
                         shulker.dim = level.dimension().identifier().toString()
                         shulker.coords = "${found.x},${found.y},${found.z}"
                         shulker.last_update_time = System.currentTimeMillis().toString()
                         shulker.from = "tick:found_entity"
-                        log("block -> item: found entity ${found.id} for shulker ${shulker.name} (uuid=${pending.uuid})")
+                        log("transition: ${shulker.name} (${pending.uuid.take(8)}) $oldState → item from=tick:found_entity entity=${found.id}")
                         if (shulker.happy) trace("§eblock§f → §7item§f §7(${shulker.name})§f")
                         claimedEntityIds.add(found.id)
                         if (shulker.happy && isItemGlowEnabled()) (found as EntityAccessor).invokeSetSharedFlag(6, true)
@@ -1960,7 +1966,7 @@ object WTFClient : ClientModInitializer {
                     if (tickCounter - firstMiss < 10) continue
                     itemVanishTicks.remove(shulker.uuid)
                     itemVanishInvCount.remove(shulker.uuid)
-                    shulker.lastLocation = "${shulker.dim}:${shulker.coords}"
+                    shulker.lastLocation = lastLocationOf(shulker.dim, shulker.coords)
                     shulker.state = "ex-inv"
                     shulker.lastKnown = true
                     shulker.entity_id = ""
@@ -2034,7 +2040,7 @@ object WTFClient : ClientModInitializer {
                                             }
                                     }
                                     if (pushed != null) {
-                                        shulker.lastLocation = "${shulker.dim}:${shulker.coords}"
+                                        shulker.lastLocation = lastLocationOf(shulker.dim, shulker.coords)
                                         shulker.coords = "${pushed.x},${pushed.y},${pushed.z}"
                                         shulker.last_update_time = System.currentTimeMillis().toString()
                                         shulker.from = "tick:piston_moved"
@@ -2078,7 +2084,7 @@ object WTFClient : ClientModInitializer {
                                 }
                                 if (!stillExists) {
                                     log("tick verify: block at ${shulker.coords} is now $blockId (was expected to hold shulker ${shulker.name}). Marking as last-known.")
-                                    shulker.lastLocation = "${shulker.dim}:${shulker.coords}"
+                                    shulker.lastLocation = lastLocationOf(shulker.dim, shulker.coords)
                                     shulker.state = "ex-inv"
                                     shulker.lastKnown = true
                                     shulker.last_update_time = System.currentTimeMillis().toString()
@@ -3231,8 +3237,7 @@ object WTFClient : ClientModInitializer {
                 // this machine - which reads as a location the mod knows and is
                 // not one. Null is the honest answer for a box that was never
                 // anywhere the mod could name.
-                entry.lastLocation = "${entry.dim}:${entry.coords}"
-                    .takeIf { entry.coords.isNotEmpty() }
+                entry.lastLocation = lastLocationOf(entry.dim, entry.coords)
                 entry.coords = ""
                 entry.state = "ex-inv"
                 entry.from = "scan:cleanup"
@@ -3750,7 +3755,7 @@ object WTFClient : ClientModInitializer {
                 if (entry.state != "ex-inv") continue
                 if (!inventoryKey.containsMatchIn(entry.coords) && entry.coords != "offhand") continue
                 log("migrate: ${entry.name} (${entry.uuid.take(8)}) ex-inv coords '${entry.coords}' is an inventory slot, clearing")
-                entry.lastLocation = "${entry.dim}:${entry.coords}"
+                entry.lastLocation = lastLocationOf(entry.dim, entry.coords)
                 entry.coords = ""
             }
         }
@@ -3894,6 +3899,14 @@ object WTFClient : ClientModInitializer {
     // "???" is scan:new's old spelling of "unnamed" and "Shulker Box" is
     // everyone else's; ShulkerIdentityResolver already treats both that way
     // (entryNamed). Saves in the wild carry both.
+    // "minecraft:overworld:" is not a place. Nine sites built this string by hand
+    // and exactly one checked whether there was anything to remember, so an entry
+    // that had never been anywhere nameable stored a bare dimension and the grid
+    // rendered it as a location it knew. Null is the honest answer, and the list
+    // already says "location unknown" for it.
+    private fun lastLocationOf(dim: String, coords: String): String? =
+        if (coords.isEmpty()) null else "$dim:$coords"
+
     private fun isUnnamed(n: String) = n.isEmpty() || n == "???" || n == "Shulker Box"
 
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
