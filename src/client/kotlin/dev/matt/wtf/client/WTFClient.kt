@@ -2306,35 +2306,47 @@ object WTFClient : ClientModInitializer {
                 performInventoryScan(level, player)
             }
             // AFTER_INIT fires again for the SAME screen instance whenever the
-            // window is resized (rebuildWidgets -> init), so registering the
-            // close handler unconditionally stacked a second one and ran
-            // handleChestClosed twice on close.
+            // window is resized (resize -> init), and the two halves below want
+            // OPPOSITE things from that - they used to be the wrong way round.
+            //
+            // The close handler must be registered EVERY time. Fabric's
+            // ScreenMixin.beforeInit calls ScreenEventFactory.createRemoveEvent()
+            // on each init, throwing away every callback registered before it, so
+            // a guard that registers only once means the first resize silently
+            // deletes the handler: handleChestClosed never runs again and the
+            // chest ledger is never committed. Registering each time still yields
+            // exactly one live callback, because the previous one no longer
+            // exists - which is also the honest fix for the double-fire the guard
+            // was written for. Measured 2026-09-16: 566 inits, 16 removes, none
+            // after the first resize.
+            //
+            // handleChestScreen must run ONCE. It decides which container this
+            // is, and on a re-init the recorded interaction has aged past
+            // USED_BLOCK_TTL, so it falls back to mc.hitResult - re-identifying
+            // the open chest as whatever the crosshair happens to be on now. Of
+            // 566 calls in that session, 549 resolved that way.
             val firstInit = closeHandlerScreen !== screen
             if (screen is ShulkerBoxScreen) {
-                handleShulkerScreen(mc, level, player, screen)
-                if (firstInit) {
-                    closeHandlerScreen = screen
-                    ScreenEvents.remove(screen).register {
-                        closeHandlerScreen = null
-                        handleShulkerScreenClosed(screen)
-                    }
+                if (firstInit) handleShulkerScreen(mc, level, player, screen)
+                closeHandlerScreen = screen
+                ScreenEvents.remove(screen).register {
+                    closeHandlerScreen = null
+                    handleShulkerScreenClosed(screen)
                 }
             }
             if (screen is AbstractContainerScreenAccessor && screen !is ShulkerBoxScreen &&
                 isWorldContainer(screen)
             ) {
-                handleChestScreen(mc, screen)
-                if (firstInit) {
-                    closeHandlerScreen = screen
-                    ScreenEvents.remove(screen).register {
-                        closeHandlerScreen = null
-                        log("ScreenEvents.remove fired for ${screen::class.simpleName}")
-                        handleChestClosed(screen)
-                        val l = Minecraft.getInstance().level
-                        val p = Minecraft.getInstance().player
-                        if (l != null && p != null) {
-                            performInventoryScan(l, p)
-                        }
+                if (firstInit) handleChestScreen(mc, screen)
+                closeHandlerScreen = screen
+                ScreenEvents.remove(screen).register {
+                    closeHandlerScreen = null
+                    log("ScreenEvents.remove fired for ${screen::class.simpleName}")
+                    handleChestClosed(screen)
+                    val l = Minecraft.getInstance().level
+                    val p = Minecraft.getInstance().player
+                    if (l != null && p != null) {
+                        performInventoryScan(l, p)
                     }
                 }
             }
