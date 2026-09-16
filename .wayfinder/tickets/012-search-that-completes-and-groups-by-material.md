@@ -4,7 +4,7 @@ title: Search that completes and groups by material
 type: task
 status: open
 assignee:
-blocked_by: ["008"]
+blocked_by: []
 parent: map
 ---
 
@@ -63,3 +63,26 @@ Open inside that:
 Typing a prefix suggests a completion that is actually reachable, `#<tag>` finds boxes by what is
 inside them, and `MIN_MATCH` still means what it meant before - demonstrated by the existing
 free-text searches returning the same rows they do today.
+
+## Built 2026-09-16, not yet demonstrated
+
+Brought forward ahead of 008 on the boss's call. What landed:
+
+- **Ghost text.** `EditBox.setSuggestion` draws it; the responder feeds it the tail of the
+  shortest candidate that the typed text is a prefix of. Tab accepts, and only when there is
+  something to accept, so tab keeps its normal behaviour otherwise. 26.2 passes a `KeyEvent`
+  record to `keyPressed` rather than the old three ints.
+- **`#tag` groups.** `item.builtInRegistryHolder().tags()` per item, `.location().getPath()` for
+  the name, cached per entry in `searchTagsById` and pruned against `liveIds` beside the other
+  two caches. `#` alone matches everything, which is what fills the cache before the first real
+  keystroke - without that the completion would have nothing to suggest on the one query where
+  suggestions matter most.
+
+Answers to the open questions above, as built: item names are **not** completion candidates (box
+names and tags only, since hundreds of item names suggest noise); `#ores` matches `c:ores` and
+`minecraft:ores` alike because the namespace is dropped; tab accepts.
+
+**Not verified in game.** Worth checking, in order: `#` shows every box, `#or` ghosts `#ores`,
+tab accepts it, a plain word still ranks the same rows it did before, and - the one that fails
+quietly - `#ores` immediately after joining a world, before the registry sync has delivered tags,
+must find nothing rather than throw.

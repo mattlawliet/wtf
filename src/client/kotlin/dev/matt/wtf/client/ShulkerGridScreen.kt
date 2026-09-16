@@ -26,6 +26,13 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
     // Lowercased item display names per entry, computed once — building display
     // names is too costly to redo on every search keystroke.
     private val searchNamesById = mutableMapOf<String, List<String>>()
+    // Tag paths of everything inside each box ("ores", "logs", "planks"), kept
+    // OUT of searchNamesById on purpose: that one is a concatenated blob scored
+    // by fuzzyMatchPercent as query.length / span, and appending a dozen tags per
+    // item would stretch those spans and quietly change what MIN_MATCH means.
+    // These are matched by prefix under a "#" instead, so free-text ranking is
+    // exactly what it was.
+    private val searchTagsById = mutableMapOf<String, Set<String>>()
     private var selectedId: String? = null
     private var hoveredId: String? = null
     private var searchQuery = ""
@@ -73,6 +80,9 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
         field.setResponder { text ->
             searchQuery = text
             rebuildSections(text)
+            // After rebuild, so the tag cache is populated by the query that just
+            // ran - typing "#" alone matches everything, which fills it.
+            field.setSuggestion(completionFor(text))
         }
         field.isFocused = true
         addRenderableWidget(field)
@@ -130,6 +140,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
         val liveIds = fresh.mapTo(mutableSetOf()) { it.id }
         previewItemsById.keys.retainAll(liveIds)
         searchNamesById.keys.retainAll(liveIds)
+        searchTagsById.keys.retainAll(liveIds)
         if (selectedId !in liveIds) selectedId = null
 
         rebuildSections(searchQuery)
@@ -140,7 +151,53 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
         }
     }
 
+    // Tags come from the registry sync, so before the server has sent them this
+    // is simply empty and "#ores" finds nothing - which is the right way to fail.
+    private fun tagPathsOf(items: List<ItemStack>): Set<String> {
+        val out = mutableSetOf<String>()
+        for (stack in items) {
+            if (stack.isEmpty) continue
+            stack.item.builtInRegistryHolder().tags().forEach { out.add(it.location().getPath()) }
+        }
+        return out
+    }
+
+    // The tail of the best candidate, which EditBox draws grey after the cursor.
+    // Prefix, never fuzzy: ghost text has to continue what you typed, and a
+    // completion that doesn't is indistinguishable from a bug. Item names are
+    // deliberately not candidates - there are hundreds and suggesting one per
+    // keystroke reads as noise; box names and tags are few and worth guessing at.
+    private fun completionFor(text: String): String {
+        if (text.isEmpty()) return ""
+        val q = text.lowercase()
+        val pool: Sequence<String> = if (text.startsWith("#")) {
+            searchTagsById.values.asSequence().flatten().distinct().map { "#$it" }
+        } else {
+            allEntries.asSequence().map { it.name.string }
+        }
+        return pool
+            .filter { it.length > text.length && it.lowercase().startsWith(q) }
+            .minByOrNull { it.length }
+            ?.substring(text.length)
+            ?: ""
+    }
+
+    override fun keyPressed(event: net.minecraft.client.input.KeyEvent): Boolean {
+        // Tab accepts the suggestion, the way chat's does. Only when there is one
+        // to accept, so tab keeps its normal behaviour otherwise.
+        val field = searchField
+        if (event.key() == org.lwjgl.glfw.GLFW.GLFW_KEY_TAB && field != null && field.isFocused) {
+            val completion = completionFor(field.value)
+            if (completion.isNotEmpty()) {
+                field.value = field.value + completion
+                return true
+            }
+        }
+        return super.keyPressed(event)
+    }
+
     private fun rebuildSections(query: String) {
+        val tagQuery = if (query.startsWith("#")) query.removePrefix("#").lowercase() else null
         sections.clear()
 
         val blockEntries = mutableListOf<ShulkerListRow>()
@@ -172,16 +229,27 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
                     ?: entry.cachedContentsNbt?.let(WTFClient::deserializeNbtToItems)
                     ?: List(SHULKER_SLOTS) { ItemStack.EMPTY }
             }
-            val matchPercent = if (query.isEmpty()) 0f else {
-                val itemNames = searchNamesById.getOrPut(entry.id) {
-                    items.mapNotNull {
-                        if (it.isEmpty) null else {
-                            val id = BuiltInRegistries.ITEM.getKey(it.item).toString()
-                            "${it.displayName.string.lowercase()} $id ${id.removePrefix("minecraft:")}"
+            val matchPercent = when {
+                query.isEmpty() -> 0f
+                // "#ores" - what is INSIDE the box, by tag. "#" alone matches
+                // everything, which is what makes the completion useful: nobody
+                // can guess tag names, so the suggestion has to come before the
+                // first real keystroke.
+                tagQuery != null -> {
+                    val tags = searchTagsById.getOrPut(entry.id) { tagPathsOf(items) }
+                    if (tagQuery.isEmpty() || tags.any { it.startsWith(tagQuery) }) 1f else 0f
+                }
+                else -> {
+                    val itemNames = searchNamesById.getOrPut(entry.id) {
+                        items.mapNotNull {
+                            if (it.isEmpty) null else {
+                                val id = BuiltInRegistries.ITEM.getKey(it.item).toString()
+                                "${it.displayName.string.lowercase()} $id ${id.removePrefix("minecraft:")}"
+                            }
                         }
                     }
+                    fuzzyMatchPercent(query, entry.name.string, itemNames)
                 }
-                fuzzyMatchPercent(query, entry.name.string, itemNames)
             }
             if (matchPercent >= MIN_MATCH || query.isEmpty()) {
                 rows.add(ShulkerListRow(
