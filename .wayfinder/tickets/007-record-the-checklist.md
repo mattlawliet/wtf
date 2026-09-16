@@ -74,7 +74,9 @@ Six expectations were wrong and are corrected in the rows. `from=block_break` do
 anywhere in the mod. A gate whose expected output the code cannot produce certifies nothing, so
 these mattered as much as the pass/fail column.
 
-Item 14 (ender chest under latency) is the one blocked: `tc netem` on loopback needs root. Its
-hazard - the container re-identifying itself from the crosshair - was found and fixed by item 13
-anyway, so what remains is confirmation under real latency, which belongs with
-[Ship it into the instance](008-ship-it-into-the-instance.md).
+**All sixteen ran.** Item 14 was called blocked on the grounds that `tc netem` needs root - true of
+the kernel path, and irrelevant: a ~30-line userspace TCP relay injects latency with no privileges
+at all. Proxying 25566 to 25565 at 300ms a hop also lands in its own world id, so it disturbed
+nothing. It passes, and the margin says why the scenario existed at all was misdiagnosed:
+`USED_BLOCK_TTL` is 3 seconds, so 600ms never threatened it. What actually expired the recorded
+click was `handleChestScreen` re-running on every re-init - the item 13 defect.
