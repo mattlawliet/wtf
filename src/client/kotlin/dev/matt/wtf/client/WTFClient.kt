@@ -797,8 +797,12 @@ object WTFClient : ClientModInitializer {
         if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return null
         // singleOrNull, never firstOrNull: a hash shared by three entries resolves
         // to nothing rather than to whichever one iteration happened to reach
-        // first. This is the click ledger's last resort, and what it writes is
-        // recorded, not redrawn - see ticket 010 for why that side refuses.
+        // first. Ticket 010's reversal let the ex-inv RECOVERY pass claim by count
+        // instead of refusing; this site deliberately kept the refusal. Recovery
+        // promotes a record that is already the player's and already marked, where
+        // a wrong pick swaps two boxes nothing can tell apart. This runs on the
+        // click path and mints identity outright - stamp, name and content hash
+        // adopted in the same tick - which is where a wrong answer does real harm.
         return trackedShulkers.values.filter { it.contentHash == fp }.singleOrNull()?.uuid
     }
 
@@ -2997,11 +3001,13 @@ object WTFClient : ClientModInitializer {
             // color, so matching on them would stamp two distinct physical
             // stacks with the same uuid (see genericEmptyHash).
             // "ex-inv" is missing from that state list on purpose: an entry that
-            // has been declared gone is not hash-matched back, because content is
-            // not identity and several identical boxes would hand each other's
-            // histories around. Recovery from ex-inv happens below, and only on
-            // an exact slot or a single candidate. Decided in ticket 010 - guess
-            // where the answer is recomputed, refuse where it is recorded.
+            // has been declared gone is not hash-matched back here, because
+            // content is not identity and several identical boxes would hand each
+            // other's histories around. The way back in is the recovery pass
+            // below, which since ticket 010's reversal claims the oldest
+            // unaccounted record rather than refusing an ambiguous one - it has
+            // the name and the cached contents to work with, which this pass does
+            // not. Whether this exclusion should be relaxed too is still open.
             val match = if (hash == genericEmptyHash(stackType)) null else {
                 val hashCandidates = trackedShulkers.values.filter {
                     it.uuid !in foundUUIDs && it.contentHash == hash && (it.state == "inv" || it.state == "item" || it.state == "enderchest" || it.state == "block")
@@ -3071,12 +3077,53 @@ object WTFClient : ClientModInitializer {
                 // only recover when there's exactly ONE candidate - ambiguous
                 // ones fall through to new discovery instead of a guess.
                 val recoveryMatch = if (hash == genericEmptyHash(stackType)) null else {
+                    // contentHash covers type + NAME + contents, so a record whose
+                    // hash was taken before the box was renamed describes a box
+                    // that no longer exists, and nothing can ever match it again -
+                    // it falls through to new discovery below and the real box
+                    // ends up with a second record, marked twice, the old one
+                    // stranded forever. cachedContents carries no name, so it
+                    // still describes the real box: let it be a second way in.
+                    // The singleOrNull below is untouched, so an ambiguous answer
+                    // still refuses rather than guessing.
+                    // The cache route must agree on the NAME as well. Contents
+                    // alone put every same-contents record in the running, and two
+                    // candidates make singleOrNull refuse - which killed matches
+                    // the hash route would otherwise have made. The name is not a
+                    // guess between indistinguishable boxes (010's refusal); it is
+                    // a signal that tells genuinely different boxes apart, and
+                    // throwing it away was the whole bug.
+                    val liveContents by lazy { serializeShulkerContents(ss.first) }
+                    val stackName = ss.first.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
                     val recoveryCandidates = trackedShulkers.values.filter {
                         it.uuid !in foundUUIDs &&
                             (it.state == "ex-inv" || it.state == "enderchest") &&
-                            it.contentHash == hash
+                            (it.contentHash == hash ||
+                                ((it.name == stackName || (isUnnamed(it.name) && isUnnamed(stackName))) &&
+                                    liveContents?.let { live -> it.cachedContents?.contentEquals(live) } == true))
                     }
-                    recoveryCandidates.firstOrNull { it.coords == ss.second } ?: recoveryCandidates.singleOrNull()
+                    // Counting, not matching. This used to be singleOrNull() - an
+                    // ambiguous answer refused outright - which stranded a record
+                    // forever whenever two boxes were genuinely alike, and on a
+                    // server where a dozen boxes all read "Shulker Box" that is
+                    // most of them. Reversed deliberately (ticket 010, 2026-09-15):
+                    // reaching this point means the stack in front of us is
+                    // unaccounted for, so the count says one of these records is
+                    // owed a box. Claim the oldest, tiebroken by uuid so the pick
+                    // cannot depend on HashMap order, and let foundUUIDs stop the
+                    // same record answering twice in one scan.
+                    //
+                    // The price, accepted: with two truly identical boxes the
+                    // claim can go to the wrong one, permanently, and the first
+                    // rename afterwards inherits the wrong history. The count is
+                    // right either way, and the count is what the player reads.
+                    recoveryCandidates.firstOrNull { it.coords == ss.second }
+                        ?: recoveryCandidates.minWithOrNull(
+                            compareBy(
+                                { if (it.firstSeen > 0) it.firstSeen else Long.MAX_VALUE },
+                                { it.uuid },
+                            )
+                        )
                 }
 
                 if (recoveryMatch != null) {
@@ -3085,6 +3132,9 @@ object WTFClient : ClientModInitializer {
                     injectItemUUID(ss.first, recoveryMatch.uuid)
                     recoveryMatch.state = "inv"
                     recoveryMatch.entity_id = ""
+                    // The stale hash is why this needed recovering at all; leaving
+                    // it stale means doing this again on every session boundary.
+                    if (hash.isNotEmpty()) recoveryMatch.contentHash = hash
                     recoveryMatch.coords = ss.second
                     recoveryMatch.dim = level.dimension().identifier().toString()
                     recoveryMatch.last_update_time = System.currentTimeMillis().toString()

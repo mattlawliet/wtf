@@ -2,7 +2,7 @@
 id: "010"
 title: Identical boxes that move together
 type: grilling
-status: closed
+status: open
 assignee:
 blocked_by: []
 parent: map
@@ -78,3 +78,34 @@ mod says they are elsewhere. Reproducible on demand; save and log from 2026-09-1
 Pairs with [The stamp makes identical boxes different items](011-the-stamp-makes-identical-boxes-different-items.md),
 which the same ceiling drove to the opposite-looking answer for the same reason: the stamp stays
 because it is the only thing that tells identical boxes apart, and it is worth its cost.
+
+## Reversed 2026-09-15: claim by count at the recovery site
+
+The boss reopened this the same day he closed it - *"lets not refuse it then, I might have answered
+without knowing the whole context."* Two things had changed between the answer and the reversal:
+
+- **The ambiguous set shrank.** Recovery now compares the **name** as well as the hash and the
+  slot, so boxes that merely share contents are separated without any guess. What still needs one
+  is the true case: same type, same name, same contents.
+- **The cost became concrete.** He watched records strand themselves with no way back, and
+  `mc.haphazarddamage.com` carries twelve boxes that all read "Shulker Box" - there the
+  indistinguishable case is not a corner, it is most of the storage.
+
+**What changed in the code.** The ex-inv recovery pass ended in `singleOrNull()`, refusing whenever
+more than one record could be the box. It now falls back to the oldest `firstSeen`, tiebroken by
+uuid so the pick cannot depend on `HashMap` order. Reaching that line already means the stack in
+hand is unaccounted for, so the count says some record is owed a box; `foundUUIDs` stops one record
+answering for two stacks in a scan. That is 010's counting rule, applied where it was demonstrated
+to hurt.
+
+**What did not change.** `fingerprintOwner` still returns `singleOrNull`. It runs on the click path,
+where its answer is adopted in the same tick - stamp, name and content hash together - and
+2026-09-15 spent an afternoon proving that path is where a wrong identity does the most damage. The
+scan's hash match still excludes `ex-inv`; recovery is the way back in, and it now works.
+
+**The price, recorded rather than discovered later.** With two genuinely identical boxes the claim
+can land on the wrong record, permanently, and the first rename afterwards inherits the wrong
+history. The count stays right, which is what the player reads.
+
+**Still to demonstrate:** three identical boxes moved in one gesture, coming back with three
+records rather than one and two ghosts.

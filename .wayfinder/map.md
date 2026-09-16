@@ -85,21 +85,24 @@ most of the potential pile.
   Four fixes survive the attempt: markers allocated by count, the cursor resolved like any other
   slot, position memory consulted before content, and `allocateMarkers` extracted with tests.
 
-- **[Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md):
-  no, they are not interchangeable.** The counting rule is not built; every layer keeps refusing.
-  A guess is undetectable only while the boxes stay identical, and the first rename hands one
-  box's history and location to the other, permanently, in the save. The line this draws runs
-  through the whole mod: **guess where the answer is recomputed, refuse where it is recorded** -
-  which is why the marker allocation may hand a marker to the wrong twin for a tick and identity
-  may not. Accepted cost: bulk-moving identical boxes leaves the unmatched ones reading as
-  `ex-inv` until something re-identifies them.
-
 - **[Names carrying invisible characters](tickets/004-names-carrying-invisible-characters.md):
   strip where a name is drawn, never where one is stored.** The Private Use Area characters are in
   the server's own `CUSTOM_NAME`, so sanitising at capture would have changed twelve stored hashes
   and needed a sweep and a re-fingerprint to stay matchable. Raw on both sides of every comparison
   instead, clean on the way to a font - one line, at the single place `entry.name` becomes a
   `Component`, which is also what feeds search, the row sort and the Xaero waypoint.
+
+- **Whether the counting rule goes any further than recovery.**
+  [Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md) was
+  closed as "keep refusing" and reversed the same day: the ex-inv recovery pass now claims the
+  oldest unaccounted record instead of refusing an ambiguous one. The line the first answer drew -
+  **guess where the answer is recomputed, refuse where it is recorded** - survives the reversal
+  only in part, because recovery records its answer. What actually separates the two cases now is
+  **reversibility**: recovery promotes a record that is already marked and already the player's,
+  where a wrong pick swaps two boxes nothing can tell apart and the next rename corrects the
+  visible half; `fingerprintOwner` mints identity on the click path and is still `singleOrNull`.
+  Whether that reasoning holds for the scan's hash match, which still excludes `ex-inv`
+  altogether, is not settled.
 
 ## Not yet specified
 
