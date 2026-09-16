@@ -138,12 +138,24 @@ For each test, paste the relevant `transition:` lines below and mark pass/fail.
 
 | # | Test | Pass/Fail | Notes |
 |---|---|---|---|
-| 1 | Place shulker | | |
-| 2 | Break → pick up | | |
-| 3 | Drop → pick up | | |
-| 4 | Hopper → LK | | |
-| 5 | Retrieve LK | | |
-| 6 | Same-name no swap | | |
-| 7 | Untracked in chest | | |
-| 8 | Sync no false LK | | |
-| 9 | Cross-container recovery | | |
+| 1 | Place shulker | **PASS** 2026-09-16 | server_localhost, alpha.1+6d6fa97. `transition: Box A (4fb58966) inv → block from=place:existing slot=hotbar:1`. Failed twice before `6d6fa97`: the log read `entry.state` after setting it to `block`, so it could only print `block → block`. |
+| 2 | Break → pick up | **FAIL (log)** 2026-09-16 | Behaviour correct, instrument wrong. Pickup logged `transition: Box A (4fb58966) item → inv from=pickup:take_packet` — correct, and proves `6d6fa97`. But block→item sets `shulker.state = "item"` and logs only `block -> item: found entity 19 ...`, never a `transition:` line, so the grep misses a real state change. Also: this row's expected `from=block_break` does not exist in the mod at all; the real value is `tick:found_entity`. |
+| 3 | Drop → pick up | **PASS** 2026-09-16 | `transition: Box A (4fb58966) inv → item from=spawn:drop` then `item → inv from=pickup:take_packet`. Both halves correct with real from-states. Expectation correction: this row says `from=entity_removed`; that path exists but `pickup:take_packet` is what actually fires. |
+| 4 | Hopper → LK | **PASS** 2026-09-16 | Real dedicated server — untestable in the dev client. `close: hotbar:2 > minecraft:overworld:10_-58_-8 (last-known) Box B (e5fd6fac) source slot changed, absent from final chest scan`; save confirms `ex-inv lastKnown=true coords='10,-58,-8'`. Expectation correction: fires as a `close:` line, not `transition: ... from=chest:vanished_on_insert`. **Defect found:** `lastLocation` written as `minecraft:overworld:` — the chest-close path lacks the empty-coords guard added to `scan:cleanup`. |
+| 5 | Retrieve LK | **PASS** 2026-09-16 | `transition: Box B (e5fd6fac) ex-inv → inv from=ledger:click lastKnown=true`; save `inv lk=False coords='hotbar:3'`, no duplicate minted. Harder than the row as written: the hopper had moved it to a *different* chest than the one it was pinned to. Expectation correction: recovered via `ledger:click`, not `scan:ex_inv_recovery` — the ledger followed the move so the scan never had to guess. That line only exists as of `3ac5f5d`. |
+| 6 | Same-name no swap | **PASS** 2026-09-16 | Two boxes both named 'Box B', differing only in contents (3 diamonds marked / 5 emeralds unmarked). Emerald box took its own uuid `162a4aa9`; marked box pinned `ex-inv lk=true coords='10,-58,-8'`. Zero `OVERRODE`, zero `rename:` lines. Marker did **not** appear on the emerald box (visually confirmed). Failed 2026-09-15 before the swap-pairing fixes `beaca44`/`db0a10a`. |
+| 7 | Untracked in chest | **PASS** 2026-09-16 | Box C written straight into the chest with `item replace block`, so the mod had never seen it and it carried no stamp. `close: (untracked) > minecraft:overworld:4_-60_-8 Box C (4506890f) discovered`. No toast on screen (visually confirmed). Expectation correction: row names `handleChestClosed: new untracked shulker discovered in chest`; actual line is `close: (untracked) > ... discovered`. |
+| 8 | Sync no false LK | **PASS** 2026-09-16 | Real dedicated server — untestable in the dev client. Chest open wiped every stamp; position memory restored all four (`hotbar:1-4 ... (restamped)`). Zero `OVERRODE`. Save: Box A/D/E all `inv lk=False` at correct slots, no bystander touched. Provable only because `3ac5f5d` split `overrode stamp` into `(restamped)` vs `(OVERRODE <uuid>)`. |
+| 9 | Cross-container recovery | **PASS (with cost)** 2026-09-16 | Stated expectation met: the ex-inv record `e5fd6fac` claimed the identical new box — `scan: position memory hotbar:5 -> e5fd6fac (restamped)`. First real exercise of ticket 010's reversal (`6b06c8b`); under the old `singleOrNull` refusal it could not have passed. **Cost demonstrated, not just predicted:** the original box still in the chest lost its history and was re-adopted as `2569066a` (`close: (untracked) > ... Box B (2569066a) discovered`). Count stays right, which record sits on which physical box is arbitrary. Observed as the mark jumping between the two across chest open/close. |
+
+## Recording — proto.1's seven
+
+| # | Test | Pass/Fail | Notes |
+|---|---|---|---|
+| 10 | Corrupt save by hand | | |
+| 11 | Recover from .bak | | |
+| 12 | Server A → server B | | |
+| 13 | Resize with chest open | **PASS** 2026-09-16 (after fix) | First run **FAILED** and found two defects. Fabric's `ScreenMixin.beforeInit` calls `createRemoveEvent()` on every init, discarding registered callbacks — so the old `firstInit` guard registered the close handler once and the first resize deleted it: 566 inits, 16 removes, none after the first resize, `handleChestClosed` never running and chest ledgers never committing. The two guards were also inverted: `handleChestScreen` ran per resize frame and re-resolved the chest from `mc.hitResult` (549 of 566 calls) instead of from the recorded click. After swapping them: 329 inits → 6 `handleChestScreen` calls, 6/6 `from use`, 6 removes, 5 `close:` commits. |
+| 14 | Ender chest, turning away, laggy | | Needs real latency; `tc netem` requires root |
+| 15 | Two identical unnamed boxes, relog | | |
+| 16 | The checklist itself | in progress | |
