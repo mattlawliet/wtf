@@ -546,7 +546,12 @@ object WTFClient : ClientModInitializer {
         clickPreSnapshot = captureMenuShulkers(menu, copy = true)
     }
 
-    fun onMenuClickPost(menu: net.minecraft.world.inventory.AbstractContainerMenu) {
+    fun onMenuClickPost(
+        menu: net.minecraft.world.inventory.AbstractContainerMenu,
+        slotId: Int,
+        button: Int,
+        swap: Boolean,
+    ) {
         val pre = clickPreSnapshot ?: return
         clickPreSnapshot = null
         if (menu.containerId != ledgerMenuId) return
@@ -572,6 +577,17 @@ object WTFClient : ClientModInitializer {
         fun resolveUUID(pos: String, stack: ItemStack): String? =
             slotLedger[pos]
                 ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
+                // Position memory, for the player's own slots. The stamp is gone
+                // from any stack the server has just answered for - which is every
+                // click round-trip, not only a resync - and slotLedger keeps
+                // container slots only. The scan's pass 0 already treats this
+                // mapping as authoritative; without it here a box in the offhand
+                // could not be identified at all, so half of every F swap was
+                // dropped and the next press paired the leftovers across each
+                // other.
+                ?: invMemoryKey(pos, menu, player)?.let { key ->
+                    trackedShulkers.values.firstOrNull { it.state == "inv" && it.coords == key }?.uuid
+                }
                 // Last resort: the fingerprint. Without this the click ledger
                 // was stamp-or-nothing, so a box whose stamp the server had
                 // wiped could not be followed across a menu at all - which is
@@ -585,10 +601,49 @@ object WTFClient : ClientModInitializer {
         val lost = pre.filter { (k, old) -> resolveUUID(k, old) != null && (post[k]?.let { !sameStack(old, it) } ?: true) }
         val gained = post.filter { (k, now) -> pre[k]?.let { !sameStack(it, now) } ?: true }.toMutableMap()
 
+        // Every identity resolved from the PRE-click state, before the loop below
+        // starts writing to slotLedger - which resolveUUID reads. A swap puts two
+        // positions in `lost` (the slot and the cursor exchange stacks in one
+        // click), and the first iteration's write was being read back by the
+        // second as the identity of a different stack: put an unmarked box into
+        // the anvil slot holding a marked one and the marked box's uuid, name and
+        // content hash were handed to the box that displaced it, while the real
+        // one came back on the cursor as an unrecognised stranger.
+        val lostUUIDs = lost.mapValues { (pos, old) -> resolveUUID(pos, old) }
+
+        // The two positions a SWAP exchanges, straight from vanilla's own
+        // arguments: the clicked slot and the hotbar index, where 40 means the
+        // offhand. Every heuristic below infers a destination from what changed,
+        // which cannot be right for the one gesture that moves two stacks at once
+        // - both of them look like a source and a destination to each other. F
+        // twice with a marked box was losing a whole half of the exchange and then
+        // pairing the leftovers across each other on the next press.
+        val swapPair: Pair<String, String>? = if (!swap || slotId < 0 || player == null) null else {
+            fun playerSlotPos(containerSlot: Int) = menu.slots
+                .firstOrNull { it.container === player.inventory && it.containerSlot == containerSlot }
+                ?.let { ledgerPosKey(it.index) }
+            // The offhand is not a slot in a chest menu, and captureMenuShulkers
+            // synthesizes it under OFFHAND_POS there - match that spelling.
+            val other = if (button == OFFHAND_SLOT) playerSlotPos(OFFHAND_SLOT) ?: OFFHAND_POS
+                        else playerSlotPos(button)
+            other?.let { ledgerPosKey(slotId) to it }
+        }
+
         for ((fromPos, oldStack) in lost) {
-            val uuid = resolveUUID(fromPos, oldStack) ?: continue
+            val uuid = lostUUIDs[fromPos] ?: continue
+            // 0. a swap already said where this went
+            // takeIf: the counterpart only answers when a shulker actually landed
+            // there. Swap one out for a sword and the snapshot has no stack under
+            // that key at all, which the code below would dereference.
+            var toPos = swapPair?.let { (a, b) ->
+                when (fromPos) {
+                    a -> b
+                    b -> a
+                    else -> null
+                }
+            }?.takeIf { it in post }
             // 1. uuid stamp survived the move
-            var toPos = gained.entries.firstOrNull { getItemUUID(it.value) == uuid }?.key
+            if (toPos == null) toPos = gained.entries.firstOrNull { getItemUUID(it.value) == uuid }?.key
             // 2. exact same stack landed elsewhere
             if (toPos == null) toPos = gained.entries.firstOrNull { sameStack(oldStack, it.value) }?.key
             // 3. single source, single destination
