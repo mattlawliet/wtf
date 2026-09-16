@@ -1,5 +1,69 @@
 # Changelog
 
+## 2.4.0-alpha.1
+
+First build off the prototype line. Alpha rather than beta deliberately:
+`CHECKLIST.md`'s sixteen scenarios are still unrecorded, two defects found while
+running them are open, and several of the checklist's own expected log lines turned
+out to name `from=` values the code no longer emits. This is the identity work
+settling, not a candidate.
+
+A day of testing in the Loom dev client found five real defects in one family -
+**a single click that moves two stacks** - each in a different disguise, and all
+five are fixed:
+
+### Fixed - one click, two stacks
+
+- **A box dropped onto an occupied slot lost its neighbour.** The ledger infers a
+  destination by diffing the menu before and after the click, which cannot resolve a
+  move where both stacks are a source and a destination to each other. The displaced
+  box was never recorded, so its record went on claiming a slot another box held,
+  the scan found the other box there, and cleanup declared the first one gone - the
+  marker dying with it and returning only until the next scan. Swaps are now paired
+  from facts: vanilla's own `slotId`/`button` for F and the number keys, and for a
+  plain drop, the observation that a slot which held one shulker and now holds a
+  different one has exchanged with the cursor.
+- **An anvil swap handed one box's identity to another.** `resolveUUID` reads the
+  ledger that the same loop writes, so the first iteration's move was read back by
+  the second as the identity of a different stack - stamp, name and content hash all
+  adopted by the wrong box. Identities are now resolved from the pre-click state.
+- **Position memory lied in both directions.** The ledger moved boxes without
+  updating `coords`, so a box arriving in a slot did not claim it and a box leaving
+  did not release it. Pass 0 then stamped whichever box happened to be sitting there
+  and fought the duplicate-stamp evictor over it - 230 rounds of that in one session.
+
+### Fixed - records that could not come home
+
+- **A renamed box stranded its own record.** `contentHash` covers type, name and
+  contents, so a hash taken before a rename describes a box that no longer exists.
+  `cachedContents` carries no name and still does, so it is now a second way in, and
+  recovery refreshes the stale hash on the way through.
+- **An ambiguous recovery refused outright**, which on a server where a dozen boxes
+  read "Shulker Box" meant most of them could never return. It now claims the oldest
+  unaccounted record, tiebroken deterministically. Reversed on purpose; the click
+  path still refuses, because that one mints identity rather than promoting it.
+- **Every unnamed box looked renamed on its first move**, rewriting its content hash
+  on a click where nothing had changed - `scan:new` spelled unnamed `"???"` while the
+  rest of the mod spelled it `"Shulker Box"`.
+
+### Added
+
+- **Search completion and material groups.** Ghost text in the search box, and
+  `#ores` / `#logs` matching on what is inside each box. Tags are matched by prefix
+  in their own index rather than folded into the free-text blob, so existing
+  name and item searches rank exactly as they did.
+
+### Changed - the log is the instrument
+
+- State changes that arrive through a click now print a `transition:` line. One did
+  not, so the same entry could log `inv -> ex-inv` twice with nothing in between.
+- `overrode stamp` split into `(restamped)`, which fires on every click because the
+  server drops client-only components, and `(OVERRODE <uuid>)`, which means two
+  identities are fighting over one box. The second spent an afternoon buried under
+  the first.
+- The in-game help describes only gestures that exist, and the grid strips the
+  Private Use Area characters some servers put in box names.
+
 ## 2.4.0-proto.3
 
 Verified in the Loom dev client over one session: 46 consecutive anvil renames on
