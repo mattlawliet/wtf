@@ -774,6 +774,10 @@ object WTFClient : ClientModInitializer {
         val entry = trackedShulkers[uuid] ?: return
         val newName = stack.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
         if (newName == entry.name) return
+        // Without this the first menu move of any unnamed box read as a rename:
+        // it rewrote the entry's contentHash and saved, on a click where nothing
+        // had been renamed at all.
+        if (isUnnamed(newName) && isUnnamed(entry.name)) return
         log("rename: ${entry.name} -> $newName (${uuid.take(8)})")
         entry.name = newName
         fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
@@ -3102,7 +3106,10 @@ object WTFClient : ClientModInitializer {
                     dim = level.dimension().identifier().toString(),
                     coords = ss.second,
                     last_update_time = System.currentTimeMillis().toString(),
-                    name = ss.first.get(DataComponents.CUSTOM_NAME)?.string ?: "???",
+                    // "Shulker Box", not "???": both mean unnamed to the
+                    // resolver, but one spelling means adoptRename and the grid
+                    // never see a name they have to special-case.
+                    name = ss.first.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box",
                     happy = false,
                     contentHash = hash,
                     from = "scan:new",
@@ -3792,6 +3799,11 @@ object WTFClient : ClientModInitializer {
     // passes fought each other - 284 position-memory rewrites in one session, a
     // marker that faded, twins that lit up, and 28 tracked entries where there
     // should have been 9.
+    // "???" is scan:new's old spelling of "unnamed" and "Shulker Box" is
+    // everyone else's; ShulkerIdentityResolver already treats both that way
+    // (entryNamed). Saves in the wild carry both.
+    private fun isUnnamed(n: String) = n.isEmpty() || n == "???" || n == "Shulker Box"
+
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY
         val tag = current.copyTag()
