@@ -85,17 +85,24 @@ most of the potential pile.
   Four fixes survive the attempt: markers allocated by count, the cursor resolved like any other
   slot, position memory consulted before content, and `allocateMarkers` extracted with tests.
 
+- **[Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md):
+  no, they are not interchangeable.** The counting rule is not built; every layer keeps refusing.
+  A guess is undetectable only while the boxes stay identical, and the first rename hands one
+  box's history and location to the other, permanently, in the save. The line this draws runs
+  through the whole mod: **guess where the answer is recomputed, refuse where it is recorded** -
+  which is why the marker allocation may hand a marker to the wrong twin for a tick and identity
+  may not. Accepted cost: bulk-moving identical boxes leaves the unmatched ones reading as
+  `ex-inv` until something re-identifies them.
+
+- **[Names carrying invisible characters](tickets/004-names-carrying-invisible-characters.md):
+  strip where a name is drawn, never where one is stored.** The Private Use Area characters are in
+  the server's own `CUSTOM_NAME`, so sanitising at capture would have changed twelve stored hashes
+  and needed a sweep and a re-fingerprint to stay matchable. Raw on both sides of every comparison
+  instead, clean on the way to a font - one line, at the single place `entry.name` becomes a
+  `Component`, which is also what feeds search, the row sort and the Xaero waypoint.
+
 ## Not yet specified
 
-- **Whether indistinguishable boxes are interchangeable.** Sharpened into
-  [Identical boxes that move together](tickets/010-identical-boxes-that-move-together.md), so
-  what remains here is what follows from the answer: every layer that currently refuses to guess
-  would have to agree on the new rule, and the resolver's test suite asserts the refusals.
-
-- **Whether stripping the stored name is safe.** [Names carrying invisible
-  characters](tickets/004-names-carrying-invisible-characters.md) was grilled toward sanitising at
-  capture; the evidence since says the characters are the server's own `CUSTOM_NAME`, which points
-  at a render-only strip instead and needs the earlier decision revisited.
 - **Whatever the triage promotes.** Six of the seven potential items may come back as fix
   tickets; their shape is unknowable until each is judged.
 - **Whatever the checklist run turns up.** Nine scenarios have never been recorded once; the
