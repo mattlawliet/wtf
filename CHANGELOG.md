@@ -1,6 +1,19 @@
 # Changelog
 
-## 2.4.0-alpha.1
+## 2.4.0
+
+Out of the prototype line. `CHECKLIST.md`'s sixteen scenarios are recorded for the
+first time - fifteen against a dedicated server, the sixteenth through a userspace
+latency proxy - and all sixteen pass. Six defects surfaced during that run and all
+six are fixed; **every one of them was in what the mod records, never in what it
+does.** The worst silently stopped every chest close from committing after the
+first window resize.
+
+Known and accepted: two boxes with the same type, name and contents can swap which
+record they carry (ticket 010, reversed deliberately - refusing instead stranded
+records forever on servers where a dozen boxes read "Shulker Box"). The count stays
+right; which record sits on which box does not.
+
 
 First build off the prototype line. Alpha rather than beta deliberately:
 `CHECKLIST.md`'s sixteen scenarios are still unrecorded, two defects found while
