@@ -113,10 +113,17 @@ most of the potential pile.
   what the mod records, never in what it does** - including a screen-lifecycle bug that silently
   stopped every chest close from committing after the first window resize.
 
+- **[Triage the potential pile](tickets/006-triage-the-potential-pile.md): two fixes, three
+  accepts, two defers.** Done after the checklist rather than before it, against the map's own
+  order, and that is why most of it is evidence instead of argument. Two items had gone stale
+  under this week's work - `markerCache` no longer exists, and the per-tick hashing it warned
+  about now only happens for an open container's own slots. The fingerprint ceiling is accepted
+  because item 15 showed the persisted chest ledger carries identity where it matters. Promoted:
+  the menu-index/container-slot confusion, which has a reported symptom that fits it, and the
+  half of the durability work only a killed process can reach.
+
 ## Not yet specified
 
-- **Whatever the triage promotes.** Six of the seven potential items may come back as fix
-  tickets; their shape is unknowable until each is judged.
 - **Whatever the checklist run turns up.** Nine scenarios have never been recorded once; the
   first honest run of them is the most likely source of new real defects on this map.
 - **Tuning after real play on a populated server.** `mc.haphazarddamage.com` carries twelve
