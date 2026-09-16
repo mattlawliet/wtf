@@ -86,3 +86,25 @@ names and tags only, since hundreds of item names suggest noise); `#ores` matche
 tab accepts it, a plain word still ranks the same rows it did before, and - the one that fails
 quietly - `#ores` immediately after joining a world, before the registry sync has delivered tags,
 must find nothing rather than throw.
+
+## First live run 2026-09-16 (2.4.0 on the real instance)
+
+Two things surfaced the first time this code was ever run.
+
+**Fixed: the preview did not highlight tag matches.** The grid chose green slots by fuzzy-matching
+the query against item *names*, so `#enchantables` highlighted nothing and a matched box looked
+like a random hit - the screen never said which item put it in the results. The preview now
+matches tags for tag queries, by the same prefix rule the list uses (`a54f2b4`).
+
+**Not a bug: player heads match `#enchantables`.** Vanilla's
+`minecraft:enchantable/equippable` includes `#minecraft:skulls`, because Curse of Binding and
+Curse of Vanishing apply to anything wearable, and `c:enchantables` rolls that tag up. The mod is
+reporting the registry faithfully. Deliberately **not** overridden: the moment the search
+disagrees with the registry, `#ores` and every other tag stops being trustworthy for the same
+reason. The narrower queries are the answer - `#enchantable/durability` is "things with a damage
+bar", which is what a player usually means, and prefix matching makes `#enchantable/` reach the
+whole family.
+
+**Wanted, not built:** show *which* tag matched, on the row. Both findings above are the same
+complaint underneath - the search gives a verdict without its reason, so a surprising-but-correct
+hit is indistinguishable from a wrong one.
