@@ -285,6 +285,7 @@ object WTFClient : ClientModInitializer {
         if (authoritative || coords.size == 3) {
             val distSq = if (coords.size == 3) player.distanceToSqr(coords[0], coords[1], coords[2]) else 0.0
             if (authoritative || distSq < 64.0) {
+                val oldState = entry.state
                 entry.state = "inv"
                 entry.entity_id = ""
                 entry.last_update_time = System.currentTimeMillis().toString()
@@ -295,7 +296,7 @@ object WTFClient : ClientModInitializer {
                 // performInventoryScan walks this deque per stack - unbounded it
                 // grows for the whole session.
                 while (transitOrder.size > MAX_TRANSIT_SPARE) transitOrder.removeFirst()
-                log("transition: ${entry.name} (${entry.uuid.take(8)}) → inv from=$from")
+                log("transition: ${entry.name} (${entry.uuid.take(8)}) $oldState → inv from=$from")
                 if (entry.happy) trace("§7→ §ainv§f §7(${entry.name})§f")
                 // Refresh contentHash from inventory so ENTITY_LOAD can match on Q-drop.
                 // On a real multiplayer server the pickup packet can hand back a stack
@@ -3307,6 +3308,12 @@ object WTFClient : ClientModInitializer {
         val cachedNbt = if (freshHasItems) freshNbt else entry?.cachedContents ?: freshNbt
         
         val displayName = if (stack.has(DataComponents.CUSTOM_NAME)) stack.get(DataComponents.CUSTOM_NAME)?.string ?: "???" else entry?.name ?: "Shulker Box"
+        // Read before the branch below overwrites it. The log used to ask
+        // entry.state AFTER setting it to "block", so this line could only ever
+        // print "block -> block" - a transition that says nothing happened, on
+        // the one scenario CHECKLIST.md opens with. applyDropMatch has done it
+        // this way all along; these two sites were the exceptions.
+        val oldState = entry?.state ?: "new"
         
         if (entry == null) {
             trackedShulkers[finalUUID] = ShulkerState(
@@ -3336,7 +3343,7 @@ object WTFClient : ClientModInitializer {
             if (entry.happy) trace("§aplaced§f → §eblock§f §7(${entry.name})§f")
         }
         
-        log("transition: $displayName (${finalUUID.take(8)}) ${entry?.state ?: "new"} → block from=${if (entry == null) "place:new" else "place:existing"} slot=$locKey")
+        log("transition: $displayName (${finalUUID.take(8)}) $oldState → block from=${if (entry == null) "place:new" else "place:existing"} slot=$locKey")
         save()
     }
 
