@@ -515,19 +515,32 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
         val gridStartY = (panelY + (panelHeight - contentHeight) / 2).coerceAtLeast(panelY + 10)
 
         val q = searchQuery.lowercase()
-        val matchingSlots: Set<Int> = if (q.isNotEmpty()) {
-            val itemNames = searchNamesById[selected.id] ?: emptyList()
-            val allSlotNames = items.map { stack ->
-                if (stack.isEmpty) null else {
-                    val id = BuiltInRegistries.ITEM.getKey(stack.item).toString()
-                    "${stack.displayName.string.lowercase()} $id ${id.removePrefix("minecraft:")}"
+        val previewTagQuery = if (q.startsWith("#")) q.removePrefix("#") else null
+        val matchingSlots: Set<Int> = when {
+            // A tag query has to highlight by tag. Comparing "#enchantables"
+            // against item NAMES matched nothing, so the row came back with no
+            // green slots and looked like it had been picked at random - the box
+            // did contain something enchantable, and nothing said which.
+            previewTagQuery != null -> if (previewTagQuery.isEmpty()) emptySet() else
+                (0 until SHULKER_SLOTS).filter { i ->
+                    val stack = items.getOrNull(i) ?: return@filter false
+                    !stack.isEmpty && stack.item.builtInRegistryHolder().tags()
+                        .anyMatch { it.location().getPath().startsWith(previewTagQuery) }
+                }.toSet()
+            q.isNotEmpty() -> {
+                val allSlotNames = items.map { stack ->
+                    if (stack.isEmpty) null else {
+                        val id = BuiltInRegistries.ITEM.getKey(stack.item).toString()
+                        "${stack.displayName.string.lowercase()} $id ${id.removePrefix("minecraft:")}"
+                    }
                 }
+                (0 until SHULKER_SLOTS).filter { i ->
+                    val name = allSlotNames.getOrNull(i) ?: return@filter false
+                    fuzzyMatchScore(q, name) >= MIN_MATCH
+                }.toSet()
             }
-            (0 until SHULKER_SLOTS).filter { i ->
-                val name = allSlotNames.getOrNull(i) ?: return@filter false
-                fuzzyMatchScore(q, name) >= MIN_MATCH
-            }.toSet()
-        } else emptySet()
+            else -> emptySet()
+        }
 
         for (i in 0 until SHULKER_SLOTS) {
             val col = i % 9
