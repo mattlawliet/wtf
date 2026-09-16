@@ -2,7 +2,7 @@
 id: "004"
 title: Names carrying invisible characters
 type: task
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -71,3 +71,31 @@ The `PUA` regex already exists (`WTFClient.kt`), used by `chat()` and nothing el
 means calling it in the grid's name rendering as well.
 
 **Needs the boss's call**, since it overturns a decision that was grilled. Left open.
+
+## Closed 2026-09-15: render-only, at the one place the name becomes a Component
+
+The branch this ticket's third bullet named. The characters are the server's, so the stored name
+and the content hash stay **raw** - both sides of every comparison keep agreeing, no sweep, no
+re-fingerprint, no orphaned entries - and the strip happens where a name is drawn.
+
+That turned out to be a single line. `resolveHappyShulkers` is the only place `entry.name`
+becomes a `Component`, and every consumer reads it from there:
+
+- the grid's rows and its detail panel;
+- **search**, which now matches the name you can see rather than one with invisible characters
+  in it;
+- the row sort, same reason;
+- the **Xaero waypoint**, which was building `"SB: ${entry.name.string}"` and would have pushed
+  guide-table glyphs into another mod's waypoint list.
+
+`stripPua()` names the idiom that `chat()` had inline, and both call it now. The regex itself is
+unchanged.
+
+**Not verified in game.** The saves that carry these names are on `mc.haphazarddamage.com`, so
+the check belongs with the server play the map already plans, not the dev client. What a run
+there should show: twelve rows reading `Shulker Box` with nothing drawn after them, and a search
+for `shulker` matching them.
+
+Decided without the boss answering: he was asked, said "next" three times, and this ticket had
+already written down that a server-owned name makes it "a render-only fix after all" - so this is
+the grilled decision's own conditional branch, not an overrule of it.

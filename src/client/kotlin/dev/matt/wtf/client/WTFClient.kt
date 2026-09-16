@@ -3172,7 +3172,7 @@ object WTFClient : ClientModInitializer {
             
             val shulkerEntry = ShulkerEntry(
                 id = entry.uuid,
-                name = Component.literal(entry.name),
+                name = Component.literal(stripPua(entry.name)),
                 stack = stack,
                 section = entry.state,
                 location = location,
@@ -3877,12 +3877,20 @@ object WTFClient : ClientModInitializer {
     // map these to large guide-table bitmaps, blowing up chat if present in item names.
     private val PUA = Regex("[\\uE000-\\uF8FF]")
 
+    // Strip at every boundary where a name is DRAWN, never where one is stored or
+    // hashed. Twelve boxes on mc.haphazarddamage.com carry these characters in the
+    // server's own CUSTOM_NAME, so they are in the real item and every fresh
+    // fingerprint has them too; sanitizing what we store would change twelve hashes
+    // and orphan the entries that own them. Raw on both sides of every comparison,
+    // clean on the way to a font. See ticket 004.
+    private fun stripPua(s: String) = s.replace(PUA, "")
+
     // The one chat printer. Every tier below goes through it, so the sanitizer
     // cannot be forgotten by whichever tier a new message picks.
     private fun chat(msg: String) {
         try {
             Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(
-                Component.literal("§7[§fWTF§7] §f${msg.replace(PUA, "")}")
+                Component.literal("§7[§fWTF§7] §f${stripPua(msg)}")
             )
         } catch (e: Exception) {
             log("chat: could not reach chat: $e")
