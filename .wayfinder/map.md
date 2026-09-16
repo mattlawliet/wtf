@@ -130,6 +130,12 @@ most of the potential pile.
 - **Splitting `WTFClient.kt` (~3,800 lines).** The architecture review calls it the real debt and
   it is - but it is refactoring, not a defect, and it would swamp the verification surface of
   every other ticket here.
+- **[Search that completes and groups by material](tickets/012-search-that-completes-and-groups-by-material.md).**
+  A feature, asked for 2026-09-16 and written up so it does not evaporate: ghost-text completion
+  in the search box (`EditBox.setSuggestion` is public, so the widget already draws it) and
+  `#ores`-style matching on item tags. Blocked by the ship ticket rather than deferred vaguely -
+  this map's destination is defects fixed and the build played, and the search box is the screen
+  the checklist is currently exercising.
 - **Marking a placed box by looking at it.** The in-game help promises it; we are correcting the
   help instead (see [A help text that promises a gesture we refuse to build](tickets/002-a-help-text-that-promises-a-gesture-we-refuse-to-build.md)).
   Ruled out on a hazard, not on cost: the key would fire at whatever box you happen to face, and
