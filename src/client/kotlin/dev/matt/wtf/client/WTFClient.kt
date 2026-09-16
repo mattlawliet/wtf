@@ -604,6 +604,51 @@ object WTFClient : ClientModInitializer {
                 // resyncs stripped it from the stack.
                 if (getItemUUID(post[toPos]!!) != uuid) injectItemUUID(post[toPos]!!, uuid)
                 if (!isPlayerInvPos(toPos)) slotLedger[toPos] = uuid
+                // The scan's pass 0 reads entry.coords and outranks the stamp, so
+                // the ledger has to keep it true. It did not, and a SWAP is the one
+                // click where that matters: two entries exchange places at once, so
+                // the displaced one still named the slot the other had just moved
+                // into. The next scan believed it, stamped its uuid onto the wrong
+                // box - undoing the correct stamp written three lines above - and
+                // the real box, now matching nothing, was cleaned to ex-inv while
+                // the one on the cursor was adopted as a stranger.
+                val toKey = invMemoryKey(toPos, menu, player)
+                if (toKey != null) {
+                    trackedShulkers[uuid]?.let { moved ->
+                        // A state change that prints no transition: line makes the
+                        // log lie, and CHECKLIST.md greps that prefix to record its
+                        // scenarios. Flipping silently here had the same entry
+                        // logging "inv → ex-inv" twice in a row with nothing in
+                        // between, because the way back in was invisible.
+                        if (moved.state != "inv") {
+                            val wasLK = moved.state == "ex-inv" && moved.lastKnown
+                            log("transition: ${moved.name} (${uuid.take(8)}) ${moved.state} → inv from=ledger:click lastKnown=${moved.lastKnown}")
+                            moved.state = "inv"
+                            moved.entity_id = ""
+                            moved.lastKnown = false
+                            moved.from = "ledger:click"
+                            if (wasLK && moved.happy) trace("§c[LK]§f → §ainv§f §7(${moved.name})§f")
+                            save()
+                        }
+                        moved.coords = toKey
+                        moved.dim = Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: moved.dim
+                        moved.last_update_time = System.currentTimeMillis().toString()
+                    }
+                } else {
+                    // Leaving the player's own slots for a container. The memory of
+                    // the slot it vacated has to go with it, or pass 0 hands this
+                    // entry's identity to whatever lands there next - and then
+                    // fights the duplicate-stamp dedupe over it forever, because
+                    // dedupe walks menu order and an anvil's input slots come
+                    // before the hotbar. 230 rounds of exactly that in one session.
+                    // Only the claim is dropped, not the state: where the box went
+                    // is the chest path's answer to give, not ours.
+                    invMemoryKey(fromPos, menu, player)?.let { fromKey ->
+                        trackedShulkers[uuid]
+                            ?.takeIf { it.state == "inv" && it.coords == fromKey }
+                            ?.let { it.coords = "" }
+                    }
+                }
                 log("ledger: $fromPos -> $toPos (${uuid.take(8)})")
                 logClickMove(uuid, fromPos, toPos)
                 adoptRename(uuid, post[toPos]!!)
@@ -615,6 +660,22 @@ object WTFClient : ClientModInitializer {
                 registerDropExpectation(uuid, oldStack, "menu_throw")
             }
         }
+    }
+
+    // The scan's own key space for stacks the player is carrying - "hotbar:1",
+    // "inv:12", "offhand", "cursor" - which is what position memory is keyed by.
+    // Null for a container slot: those belong to the chest path, and a box in a
+    // chest is not in the inventory however the ledger got it there.
+    private fun invMemoryKey(
+        pos: String,
+        menu: net.minecraft.world.inventory.AbstractContainerMenu,
+        player: Player?,
+    ): String? {
+        if (pos == "cursor") return "cursor"
+        if (pos == OFFHAND_POS) return OFFHAND_POS
+        if (player == null) return null
+        val slot = pos.removePrefix("s").toIntOrNull()?.let { menu.slots.getOrNull(it) } ?: return null
+        return if (slot.container === player.inventory) inventorySlotToKey(slot.containerSlot) else null
     }
 
     // A container move does not change entry.state until the screen closes
@@ -2754,9 +2815,20 @@ object WTFClient : ClientModInitializer {
             val remembered = trackedShulkers.values.firstOrNull {
                 it.state == "inv" && it.coords == ss.second && it.uuid !in foundUUIDs
             } ?: continue
-            if (getItemUUID(ss.first) != remembered.uuid) {
+            val had = getItemUUID(ss.first)
+            if (had != remembered.uuid) {
                 injectItemUUID(ss.first, remembered.uuid)
-                log("scan: position memory ${ss.second} -> ${remembered.uuid.take(8)} (overrode stamp)")
+                // Two very different events used to print the same line. ABSENT is
+                // the server being the server - it drops client-only components on
+                // every click round-trip, so this fires constantly and means
+                // nothing. A DIFFERENT uuid means two identities are fighting over
+                // one box, which is the only version worth reading, and it spent an
+                // afternoon buried under hundreds of the routine kind.
+                if (had == null) {
+                    log("scan: position memory ${ss.second} -> ${remembered.uuid.take(8)} (restamped)")
+                } else {
+                    log("scan: position memory ${ss.second} -> ${remembered.uuid.take(8)} (OVERRODE ${had.take(8)})")
+                }
             }
             remembered.contentHash = ss.third
             remembered.last_update_time = System.currentTimeMillis().toString()
@@ -3012,7 +3084,7 @@ object WTFClient : ClientModInitializer {
                 // not one. Null is the honest answer for a box that was never
                 // anywhere the mod could name.
                 entry.lastLocation = "${entry.dim}:${entry.coords}"
-                    .takeIf { entry.dim.isNotEmpty() || entry.coords.isNotEmpty() }
+                    .takeIf { entry.coords.isNotEmpty() }
                 entry.coords = ""
                 entry.state = "ex-inv"
                 entry.from = "scan:cleanup"
