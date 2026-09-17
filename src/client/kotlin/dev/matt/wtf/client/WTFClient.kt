@@ -3968,22 +3968,26 @@ object WTFClient : ClientModInitializer {
 
     private fun isUnnamed(n: String) = n.isEmpty() || n == "???" || n == "Shulker Box"
 
-    // A menu whose own slots are a workbench - an anvil, a grindstone, a
-    // crafting table - rather than storage. Same discriminator the scan uses:
-    // a workbench has no container block entity, so openChestPos never
-    // resolves for it, while a chest and an ender chest both do.
+    // An anvil, a grindstone or a smithing table: vanilla's own base class for
+    // "two inputs, a synthesized container, one computed result".
     //
     // Nothing may write a stamp into those slots. The write is in-place on the
     // live ItemStack, which the CLIENT menu's lastSlots copy does not see, so
-    // the next broadcastChanges reports the slot as changed. For slot 0 of an
-    // anvil that call is AnvilScreen.slotChanged, which resets the rename field
-    // to the item's own name - and the result slot changes on every keystroke,
-    // so the typed name was wiped as fast as it was typed. Vanilla renaming a
-    // tracked box was simply impossible.
-    private fun isWorkbenchMenu(menu: net.minecraft.world.inventory.AbstractContainerMenu): Boolean {
-        val player = Minecraft.getInstance().player ?: return false
-        return openChestPos == null && !openChestIsEnderChest && menu !== player.inventoryMenu
-    }
+    // the slot compares unequal from then on. Every keystroke in an anvil sends
+    // a rename packet, the answer sets the result slot, and ResultContainer's
+    // setChanged reaches slotsChanged -> broadcastChanges -> triggerSlotListeners,
+    // which then reports slot 0 as changed to AnvilScreen.slotChanged - whose
+    // whole body is name.setValue(itemStack.getHoverName()). One keystroke, one
+    // wipe, so a tracked box could not be renamed at all.
+    //
+    // Deliberately this class and not "the mod resolved no container", which is
+    // the discriminator ticket 005 used for the scan. That one is also true of a
+    // chest minecart, a donkey and any modded container without a block entity,
+    // and refusing to stamp there would take the marker off boxes inside them to
+    // fix a bug none of them have. ItemCombinerMenu is the whole population with
+    // a result slot that recomputes under a text field.
+    private fun isWorkbenchMenu(menu: net.minecraft.world.inventory.AbstractContainerMenu): Boolean =
+        menu is net.minecraft.world.inventory.ItemCombinerMenu
 
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY

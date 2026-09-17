@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.1
+
+Two defects from the first played session on 2.4.0, both in the anvil.
+
+A tracked box could not be renamed at all: the typed name was replaced by the
+box's own name on every keystroke. The mod stamps `wtf:uuid` in place on the
+live ItemStack, which the client menu's `lastSlots` copy never sees, so slot 0
+compares unequal from then on - and the result slot recomputing under each
+keystroke is what makes vanilla report that stale difference to
+`AnvilScreen.slotChanged`, whose whole body resets the text field. No stamp is
+written into an anvil, grindstone or smithing menu any more. Identity across
+the anvil is unaffected; the click ledger and the content fingerprint were
+already carrying it.
+
+A box sitting in an anvil input slot was also recorded as having left the
+player's possession - "ex-inv, location unknown" while they were looking
+straight at it. Vanilla hands an anvil input back when the window closes, so
+the demotion is now suppressed for the open menu's own slots when the mod has
+resolved no container.
+
 ## 2.4.0
 
 Out of the prototype line. `CHECKLIST.md`'s sixteen scenarios are recorded for the
