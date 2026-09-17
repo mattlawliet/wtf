@@ -519,6 +519,7 @@ object WTFClient : ClientModInitializer {
         val player = Minecraft.getInstance().player ?: return
         val menu = player.containerMenu
         if (menu.containerId != ledgerMenuId) return
+        if (isWorkbenchMenu(menu)) return
         val stale = mutableListOf<String>()
         for ((pos, uuid) in slotLedger) {
             val entry = trackedShulkers[uuid] ?: continue
@@ -681,7 +682,7 @@ object WTFClient : ClientModInitializer {
                 gained.remove(toPos)
                 // Re-stamp: keeps the uuid fast path alive even after server
                 // resyncs stripped it from the stack.
-                if (getItemUUID(post[toPos]!!) != uuid) injectItemUUID(post[toPos]!!, uuid)
+                if (!isWorkbenchMenu(menu) && getItemUUID(post[toPos]!!) != uuid) injectItemUUID(post[toPos]!!, uuid)
                 if (!isPlayerInvPos(toPos)) slotLedger[toPos] = uuid
                 // The scan's pass 0 reads entry.coords and outranks the stamp, so
                 // the ledger has to keep it true. It did not, and a SWAP is the one
@@ -960,6 +961,7 @@ object WTFClient : ClientModInitializer {
     // populated yet at handleChestScreen time (arrive via a later resync
     // packet, hence this is also called from repairSlotUUIDs).
     private fun seedChestSlotUUIDs(menu: net.minecraft.world.inventory.AbstractContainerMenu, player: Player?) {
+        if (isWorkbenchMenu(menu)) return
         val level = Minecraft.getInstance().level
         val chestState: String
         val chestLoc: String
@@ -3966,6 +3968,23 @@ object WTFClient : ClientModInitializer {
 
     private fun isUnnamed(n: String) = n.isEmpty() || n == "???" || n == "Shulker Box"
 
+    // A menu whose own slots are a workbench - an anvil, a grindstone, a
+    // crafting table - rather than storage. Same discriminator the scan uses:
+    // a workbench has no container block entity, so openChestPos never
+    // resolves for it, while a chest and an ender chest both do.
+    //
+    // Nothing may write a stamp into those slots. The write is in-place on the
+    // live ItemStack, which the CLIENT menu's lastSlots copy does not see, so
+    // the next broadcastChanges reports the slot as changed. For slot 0 of an
+    // anvil that call is AnvilScreen.slotChanged, which resets the rename field
+    // to the item's own name - and the result slot changes on every keystroke,
+    // so the typed name was wiped as fast as it was typed. Vanilla renaming a
+    // tracked box was simply impossible.
+    private fun isWorkbenchMenu(menu: net.minecraft.world.inventory.AbstractContainerMenu): Boolean {
+        val player = Minecraft.getInstance().player ?: return false
+        return openChestPos == null && !openChestIsEnderChest && menu !== player.inventoryMenu
+    }
+
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY
         val tag = current.copyTag()
@@ -4118,7 +4137,7 @@ object WTFClient : ClientModInitializer {
         // box show the marker icon.
         if (isExternal) {
             val containerScreen = screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>
-            if (containerScreen != null) {
+            if (containerScreen != null && !isWorkbenchMenu(containerScreen.menu)) {
                 evictOrphanUUIDStamps(containerScreen.menu, player)
             }
         }
