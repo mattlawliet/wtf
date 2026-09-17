@@ -74,3 +74,17 @@ one, is a small rule rather than the impossible content-comparison this bullet a
 halves empty that stored the literal `":"` - 20 entries across two saves - which renders in the
 debug status line as a location the mod knows. Now only written when there is something to
 remember; null otherwise. Existing `":"` values are harmless and left alone.
+
+## 2026-09-17: the anvil rename path, shown clean
+
+Free evidence from the 005 session rather than a run of its own. A tracked box taken into an
+anvil and renamed `1159159` -> `11591592`:
+
+```
+rename: 1159159 -> 11591592 (6e1a200c)
+```
+
+Same uuid before and after, and **zero** `scan: new shulker discovered` / `assigned UUID` lines
+after it. The rename bridge ran and no orphan was minted - which is the exact path this ticket
+named as the likely culprit, now shown rather than argued. One of the four re-identification
+paths the ticket lists; hopper extraction, resync-in-a-chest and ender-relog are still unrun.

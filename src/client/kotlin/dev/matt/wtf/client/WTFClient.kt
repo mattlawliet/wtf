@@ -2923,6 +2923,38 @@ object WTFClient : ClientModInitializer {
             inventoryShulkers.add(Triple(carried, "cursor", fingerprintFromItem(carried) ?: ""))
         }
 
+        // Same blindness as the cursor, one step further out: a box in the open
+        // menu's OWN slots - an anvil input, a grindstone, a crafting grid - is in
+        // neither inventoryMenu nor on the cursor, so step 4 declared it gone and
+        // wrote "ex-inv, location unknown" while the player was looking straight at
+        // it. It has not left their possession: vanilla hands an anvil input back
+        // when the window closes, and the next scan re-finds it at a real slot.
+        //
+        // Gated on the mod NOT having identified a container. For a chest or an
+        // ender chest the vanish IS the signal, and the hopper recovery path is
+        // built on exactly it - openChestPos stays null here because an anvil has
+        // no container block entity to resolve, which is what separates the two.
+        //
+        // Not added to inventoryShulkers: these slots have no inventory key to
+        // record, and inventing one would write another location that is not a
+        // place. Holding the entry where it was is enough - the point is only to
+        // stop the demotion.
+        val workbenchUUIDs = mutableSetOf<String>()
+        val workbenchHashes = mutableSetOf<String>()
+        val openMenu = player.containerMenu
+        if (openChestPos == null && !openChestIsEnderChest && openMenu !== player.inventoryMenu) {
+            for (slot in openMenu.slots) {
+                if (slot.container === player.inventory) continue
+                val stack = slot.item
+                if (stack.isEmpty || !isTrackableShulker(stack)) continue
+                getItemUUID(stack)?.let { workbenchUUIDs.add(it) }
+                // An anvil hands back a server-built stack, so the stamp is exactly
+                // what may have just been wiped. Content is not identity, but the
+                // worst this costs is a twin briefly not being demoted either.
+                fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { workbenchHashes.add(it) }
+            }
+        }
+
         val foundUUIDs = mutableSetOf<String>()
         var changed = false
 
@@ -3247,6 +3279,10 @@ object WTFClient : ClientModInitializer {
             if (entry.state == "inv" && entry.uuid !in foundUUIDs) {
                 val age = now - (entry.last_update_time.toLongOrNull() ?: 0L)
                 if (age < 1000) continue
+                if (entry.uuid in workbenchUUIDs || entry.contentHash in workbenchHashes) {
+                    log("scan: ${entry.name} (${entry.uuid.take(8)}) held in an open menu's own slots, not demoted")
+                    continue
+                }
                 // coords still holds the inventory slot this box used to sit in
                 // ("hotbar:1"), and ex-inv means "left your inventory, last seen
                 // at coords" - so leaving it there produced entries claiming to be
