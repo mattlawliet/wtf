@@ -59,6 +59,23 @@ five are fixed:
   on a click where nothing had changed - `scan:new` spelled unnamed `"???"` while the
   rest of the mod spelled it `"Shulker Box"`.
 
+### Fixed - creative used the wrong slot numbers
+
+- **The marker did not render in the creative inventory**, except on the main grid.
+  Creative rebuilds the inventory tab out of `SlotWrapper`s built as
+  `SlotWrapper(inventoryMenu.slots[i], i, x, y)`, so `containerSlot` on one carries
+  the **menu** index - armor 5..8, main 9..35, hotbar 36..44, offhand 45 - while the
+  slot's container is still the player's inventory. Main inventory is 9..35 in both
+  spaces, which is exactly why that one row worked.
+- **Marking a box in the creative hotbar recorded the wrong slot**, and one case was
+  worse than nonsense: hotbar slot 4 stored `offhand` - a real key for a different
+  real slot - so position memory would have put the box back in the wrong place after
+  a resync. The click ledger, both inventory snapshots and the move log shared the
+  same mistake, because creative's menu reuses container id 0.
+- All seven now resolve the inventory index from the stack itself rather than trusting
+  the slot's number, which is correct in every screen. Creative support fell out of
+  the fix; it was not built for.
+
 ### Added
 
 - **Search completion and material groups.** Ghost text in the search box, and

@@ -754,7 +754,7 @@ object WTFClient : ClientModInitializer {
         if (pos == OFFHAND_POS) return OFFHAND_POS
         if (player == null) return null
         val slot = pos.removePrefix("s").toIntOrNull()?.let { menu.slots.getOrNull(it) } ?: return null
-        return if (slot.container === player.inventory) inventorySlotToKey(slot.containerSlot) else null
+        return if (slot.container === player.inventory) inventorySlotToKey(playerSlotIndexOf(player, slot)) else null
     }
 
     // A container move does not change entry.state until the screen closes
@@ -774,7 +774,7 @@ object WTFClient : ClientModInitializer {
             val slot = pos.removePrefix("s").toIntOrNull()?.let { menu.slots.getOrNull(it) }
                 ?: return pos
             return when {
-                slot.container === player.inventory -> inventorySlotToKey(slot.containerSlot)
+                slot.container === player.inventory -> inventorySlotToKey(playerSlotIndexOf(player, slot))
                 openChestIsEnderChest -> "ender slot ${slot.containerSlot + 1}"
                 else -> "container slot ${slot.containerSlot + 1}"
             }
@@ -1354,7 +1354,7 @@ object WTFClient : ClientModInitializer {
                 if (slot != null && slot.container == player.inventory &&
                     !slot.item.isEmpty && isShulkerItem(slot.item)
                 ) {
-                    return inventorySlotToKey(slot.containerSlot) to slot.item
+                    return inventorySlotToKey(playerSlotIndexOf(player, slot)) to slot.item
                 }
             }
         }
@@ -1366,7 +1366,7 @@ object WTFClient : ClientModInitializer {
             if (slot.container != player.inventory) continue
             val stack = slot.item
             if (stack.isEmpty || !isShulkerItem(stack)) continue
-            candidates.add(inventorySlotToKey(slot.containerSlot) to stack)
+            candidates.add(inventorySlotToKey(playerSlotIndexOf(player, slot)) to stack)
         }
 
         if (!menu.carried.isEmpty && isShulkerItem(menu.carried)) {
@@ -1411,9 +1411,10 @@ object WTFClient : ClientModInitializer {
             val stack = slot.item
             if (stack.isEmpty || !isShulkerItem(stack)) continue
             val uuid = getItemUUID(stack) ?: continue
+            val invIndex = playerSlotIndexOf(player, slot)
             snapshot[uuid] = InventorySnapshotEntry(
-                slotIndex = slot.containerSlot,
-                locKey = inventorySlotToKey(slot.containerSlot),
+                slotIndex = invIndex,
+                locKey = inventorySlotToKey(invIndex),
                 stack = stack.copy()
             )
         }
@@ -1439,9 +1440,10 @@ object WTFClient : ClientModInitializer {
             if (slot.container != player.inventory) continue
             val stack = slot.item
             if (stack.isEmpty || !isShulkerItem(stack)) continue
-            snapshot[slot.containerSlot] = InventorySnapshotEntry(
-                slotIndex = slot.containerSlot,
-                locKey = inventorySlotToKey(slot.containerSlot),
+            val invIndex = playerSlotIndexOf(player, slot)
+            snapshot[invIndex] = InventorySnapshotEntry(
+                slotIndex = invIndex,
+                locKey = inventorySlotToKey(invIndex),
                 stack = stack.copy()
             )
         }
@@ -2540,6 +2542,25 @@ object WTFClient : ClientModInitializer {
     // the last tick. Never the stamp, so a resync cannot blank it.
     fun isPlayerSlotMarked(slotIndex: Int): Boolean = slotIndex in markedPlayerSlots
 
+    // Slot.containerSlot is the container's own index everywhere except creative,
+    // which wraps each inventoryMenu slot in a SlotWrapper built as
+    // SlotWrapper(inventoryMenu.slots[i], i, x, y) - so containerSlot carries the
+    // MENU index: armor 5..8, hotbar 36..44, offhand 45. Main inventory is 9..35 in
+    // both spaces, which is exactly why the marker rendered there in creative and
+    // nowhere else. The stack object is the same instance either way, so ask the
+    // inventory which slot holds it rather than trusting the number.
+    private fun playerSlotIndexOf(player: Player, slot: Slot): Int {
+        val stack = slot.item
+        val inv = player.inventory
+        val declared = slot.containerSlot
+        if (stack.isEmpty) return declared
+        if (declared in 0 until inv.containerSize && inv.getItem(declared) === stack) return declared
+        // ponytail: linear scan of 41 slots, and only for a slot whose number already
+        // disagreed. Per-slot map if some screen ever makes this the common path.
+        for (i in 0 until inv.containerSize) if (inv.getItem(i) === stack) return i
+        return declared
+    }
+
     fun isCarriedMarked(): Boolean = markedCarried
 
     // Gameplay-screen hotbar has no open menu/slotLedger to fall back on. It
@@ -2590,7 +2611,7 @@ object WTFClient : ClientModInitializer {
             // slots keep the stamp/slotLedger path - the ledger covers them, and
             // it is keyed in the container's own index space.
             val marked = if (player != null && slot.container === player.inventory) {
-                isPlayerSlotMarked(slot.containerSlot)
+                isPlayerSlotMarked(playerSlotIndexOf(player, slot))
             } else {
                 isMenuSlotMarked(slot.index)
             }
@@ -4012,7 +4033,7 @@ object WTFClient : ClientModInitializer {
         // slot, so the mark appeared to do nothing and unmarking took several
         // tries, each one toggling a different duplicate.
         val invLocKey = if (player != null && slot.container == player.inventory) {
-            inventorySlotToKey(slot.containerSlot)
+            inventorySlotToKey(playerSlotIndexOf(player, slot))
         } else null
         val existingHere = if (getItemUUID(stack) != null || invLocKey == null) null else {
             trackedShulkers.values.firstOrNull { it.state == "inv" && it.coords == invLocKey }

@@ -113,6 +113,18 @@ most of the potential pile.
   what the mod records, never in what it does** - including a screen-lifecycle bug that silently
   stopped every chest close from committing after the first window resize.
 
+- **[The menu index is not the container slot](tickets/013-the-menu-index-is-not-the-container-slot.md):
+  the writes were fine, seven reads were not.** Settled by reading one call site:
+  `SlotWrapper(inventoryMenu.slots[i], i, x, y)`, so a creative wrapper's `containerSlot` is the
+  **menu** index - armor 5..8, main 9..35, hotbar 36..44, offhand 45 - while
+  `slot.container === player.inventory` still holds. Main inventory is the same number in both
+  spaces, which is the whole symptom: the marker drew on the creative grid and nowhere else. The
+  six `slot.index` writes the ticket suspected are all guarded to container slots and correct. The
+  reads were not, and one of them **writes**: marking a box in creative's hotbar slot 4 stored
+  `offhand` - a valid key naming a different real slot. One helper resolves the true index from
+  the stack's identity at all seven sites. Creative support fell out of the fix rather than being
+  contorted for.
+
 - **[Triage the potential pile](tickets/006-triage-the-potential-pile.md): two fixes, three
   accepts, two defers.** Done after the checklist rather than before it, against the map's own
   order, and that is why most of it is evidence instead of argument. Two items had gone stale
