@@ -9,6 +9,10 @@
 			{
 				"value": "dev.matt.wtf.gametest.WtfScenarios",
 				"adapter": "kotlin"
+			},
+			{
+				"value": "dev.matt.wtf.gametest.WtfFuzz",
+				"adapter": "kotlin"
 			}
 		]
 	},

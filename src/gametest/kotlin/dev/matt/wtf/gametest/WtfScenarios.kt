@@ -12,6 +12,8 @@ private const val OFFHAND = 40
 
 class WtfScenarios : FabricClientGameTest {
     override fun runTest(ctx: ClientGameTestContext) {
+        // Fuzzing is its own run (WtfFuzz); the scenarios step aside for it.
+        if (System.getenv("WTF_FUZZ") != null) return
         val h = Harness(ctx)
         val props = Properties().apply {
             setProperty("level-type", "minecraft:flat")
@@ -50,6 +52,8 @@ class WtfScenarios : FabricClientGameTest {
                 hopperTwinToAFullerChest(h)
                 markedInHandTwinInChest(h)
                 swapPlacesWithAnUntrackedTwin(h)
+                gridRoundTrip(h)
+                placeAndBreakAMarkedTwin(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -518,6 +522,71 @@ class WtfScenarios : FabricClientGameTest {
         val m = mine.single { it.uuid == marked.uuid }
         h.check(m.happy && m.state == "ex-inv" && m.coords == "${a.x},${a.y},${a.z}", "the marked record is not in the chest: $m")
         h.check(mine.count { it.happy } == 1, "marks: ${mine.count { it.happy }}")
+    }
+
+    // Found by WtfFuzz: a box put in the 2x2 crafting grid comes back to the
+    // inventory when the screen closes - a server move, no click - and the
+    // player's own menu ledger kept its record out of the scan's reach.
+    private fun gridRoundTrip(h: Harness) = h.scenario("2x2 grid: box handed back on close") {
+        h.area()
+        h.put("inventory.1", h.box("Grid", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.ctx.getInput().pressKey { it.keyInventory }
+        h.ctx.waitTicks(10)
+        val slot = h.menuSlotOfInventory(10)
+        h.hover(slot)
+        h.pressToggle()
+        val before = h.one("Grid")
+        h.check(before.happy, "setup: not marked")
+        h.carry(slot, 2)
+        h.closeScreen()
+        h.ctx.waitTicks(80)
+        val rs = h.named("Grid")
+        h.note("records: " + rs.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords} happy=${it.happy}" })
+        h.check(rs.size == 1, "one box, ${rs.size} records")
+        h.check(rs.singleOrNull()?.let { it.uuid == before.uuid && it.happy && it.state == "inv" } == true, "the marked record did not come back with the box")
+    }
+
+    // Found by WtfFuzz (seed 3): placing a box took its record's content hash
+    // from the placed block, whose contents the server had not sent yet - an
+    // empty box's hash. Nothing matched the record by content afterwards.
+    private fun placeAndBreakAMarkedTwin(h: Harness) = h.scenario("place a marked twin, break it, pick it up") {
+        val a = h.area()
+        val fill = h.uniqueFill()
+        val twin = h.box(null, fill, color = "blue_shulker_box")
+        h.put("hotbar.0", twin)
+        h.put("hotbar.1", twin)
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        val marked = h.records().single { it.happy && it.state == "inv" && it.coords == "hotbar:1" }
+        h.placeFromHotbar(0, a.below())
+        h.ctx.waitTicks(20)
+        val placed = h.records().single { it.uuid == marked.uuid }
+        h.note("placed: ${placed.state}/${placed.coords} hash ${placed.hash.take(8)} (was ${marked.hash.take(8)})")
+        h.check(placed.state == "block" && placed.hash == marked.hash, "the placed record's content hash changed: ${placed.hash.take(8)} vs ${marked.hash.take(8)}")
+        // Wherever the box actually went - the crosshair-aimed placement is not exact.
+        val at = placed.coords.split(',').map { it.toInt() }.let { BlockPos(it[0], it[1], it[2]) }
+        h.cmd("setblock ${at.x} ${at.y} ${at.z} minecraft:air destroy")
+        h.ctx.waitTicks(20)
+        fun groundItems() = h.server.computeOnServer<List<String>, RuntimeException> { srv ->
+            val lvl = srv.playerList.getPlayerByName("Player0")!!.level()
+            lvl.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity::class.java, net.minecraft.world.phys.AABB(at).inflate(3.0))
+                .map { "${net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(it.item.item).path}@${it.blockPosition().toShortString()}" }
+        }
+        h.note("on the ground after the break: ${groundItems()}")
+        val drop = h.server.computeOnServer<net.minecraft.world.phys.Vec3?, RuntimeException> { srv ->
+            srv.playerList.getPlayerByName("Player0")!!.level()
+                .getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity::class.java, net.minecraft.world.phys.AABB(at).inflate(3.0))
+                .firstOrNull()?.position()
+        }
+        if (drop != null) h.cmd("tp Player0 ${drop.x} ${drop.y} ${drop.z}")
+        h.ctx.waitTicks(60)
+        h.note("on the ground after walking over: ${groundItems()}; hotbar: ${(0..8).map { h.itemIdAt(it)?.substringAfter(':') }}")
+        val rs = h.records().filter { it.hash == marked.hash || it.uuid == marked.uuid }
+        h.note("after pick-up: " + rs.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords} happy=${it.happy}" })
+        h.check(rs.size == 2, "two twins, ${rs.size} records")
+        h.check(rs.count { it.happy } == 1, "marks: ${rs.count { it.happy }}")
+        h.check(rs.all { it.state == "inv" }, "not both back in the inventory: $rs")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in

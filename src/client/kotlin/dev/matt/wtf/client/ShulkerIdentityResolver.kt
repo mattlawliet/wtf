@@ -43,6 +43,9 @@ object ShulkerIdentityResolver {
         // "x,y,z" of the open container; unused for the ender chest, which is
         // one container wherever it is opened.
         chestCoords: String = "",
+        // True for a record whose box is visibly still where it says - placed,
+        // or on the ground. Supplied by the caller so this stays pure.
+        stillWhereRecorded: (WTFClient.ShulkerState) -> Boolean = { false },
     ): String? {
         stampUUID?.takeIf { it in trackedShulkers && it !in claimed }?.let { return it }
         ledgerHint?.let { return it }
@@ -52,7 +55,7 @@ object ShulkerIdentityResolver {
         return resolveTrackedChestStack(
             trackedShulkers, stackHash, stackName, stackType, hasCustomName, claimed,
             genericEmptyHash = genericEmptyHash, preferHint = persistedHint, slotIndex = slotIndex,
-            chestState = chestState, chestCoords = chestCoords
+            chestState = chestState, chestCoords = chestCoords, stillWhereRecorded = stillWhereRecorded
         )
     }
 
@@ -105,6 +108,7 @@ object ShulkerIdentityResolver {
         slotIndex: Int = -1,
         chestState: String = "",
         chestCoords: String = "",
+        stillWhereRecorded: (WTFClient.ShulkerState) -> Boolean = { false },
     ): String? {
         // Deterministic disambiguation when several candidates are equally
         // valid: the persisted-ledger hint for this slot wins, then a candidate
@@ -143,7 +147,7 @@ object ShulkerIdentityResolver {
                 it.uuid !in alreadyResolved &&
                     it.type == stackType &&
                     it.contentHash == stackHash &&
-                    slotEligible(it) &&
+                    slotEligible(it) && !stillWhereRecorded(it) &&
                     (it.state == "inv" || it.state == "item" || it.state == "block" || it.state == "ex-inv" || it.state == "enderchest")
             }
             val hashMatch = pick(hashMatches.filterNot(::seenElsewhere).ifEmpty { hashMatches })

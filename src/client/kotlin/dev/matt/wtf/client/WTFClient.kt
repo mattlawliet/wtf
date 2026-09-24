@@ -226,6 +226,40 @@ object WTFClient : ClientModInitializer {
         return false
     }
 
+    // A record that says the box is somewhere physical the client can still
+    // see it: placed as a block, or lying on the ground as a live entity. Such
+    // a record cannot be a box that just turned up in the inventory or a chest,
+    // however alike the contents. With the placed record's hash fixed, an
+    // identical twin arriving in the inventory was handed the PLACED box's
+    // identity (scenario "F with an identical twin placed nearby"). An unloaded
+    // block counts as still there - boxes do not move while nobody is near.
+    fun stillWhereRecorded(e: ShulkerState): Boolean {
+        val level = Minecraft.getInstance().level ?: return false
+        return when (e.state) {
+            "block" -> {
+                val c = e.coords.split(',').mapNotNull { it.toIntOrNull() }
+                if (c.size != 3) return false
+                val pos = BlockPos(c[0], c[1], c[2])
+                !level.isLoaded(pos) || level.getBlockState(pos).block is net.minecraft.world.level.block.ShulkerBoxBlock
+            }
+            "item" -> e.entity_id.toIntOrNull()?.let { level.getEntity(it) } != null
+            else -> false
+        }
+    }
+
+    // The inventory slot an "inv" record remembers still holds a box with its
+    // contents. Stamp-free on purpose: the server has usually just wiped it.
+    private fun stillAtRememberedSlot(player: Player, e: ShulkerState): Boolean {
+        val index = when {
+            e.coords.startsWith("hotbar:") -> e.coords.removePrefix("hotbar:").toIntOrNull()?.minus(1)
+            e.coords.startsWith("inv:") -> e.coords.removePrefix("inv:").toIntOrNull()?.plus(8)
+            e.coords == OFFHAND_POS -> OFFHAND_SLOT
+            else -> null
+        } ?: return false
+        val stack = player.inventory.getItem(index)
+        return !stack.isEmpty && isShulkerItem(stack) && fingerprintFromItem(stack) == e.contentHash
+    }
+
     private fun applyDropMatch(match: ShulkerState, entity: ItemEntity, level: Level) {
         val oldState = match.state
         match.state = "item"
@@ -1191,6 +1225,7 @@ object WTFClient : ClientModInitializer {
                 claimed = claimed,
                 genericEmptyHash = genericEmptyHash(type),
                 chestCoords = coordStr,
+                stillWhereRecorded = ::stillWhereRecorded,
             ) ?: continue
             slotLedger[pos] = uuid
             claimed.add(uuid)
@@ -1310,6 +1345,7 @@ object WTFClient : ClientModInitializer {
                 claimed = shulkersInChest,
                 genericEmptyHash = genericEmptyHash(stackType),
                 chestCoords = coordStr,
+                stillWhereRecorded = ::stillWhereRecorded,
             )
             if (matchedUUID != null) {
                 shulkersInChest.add(matchedUUID)
@@ -1952,6 +1988,15 @@ object WTFClient : ClientModInitializer {
                 }
 
                 pruneDropExpectations()
+                // One entity, one answer. The same entity could sit in the queue
+                // twice, and its second pass - with the first match excluded -
+                // found the one other record with those contents: an identical
+                // twin still in the player's hand, flipped to "item" until the next
+                // scan (found by WtfFuzz, 2026-09-24).
+                val owned = trackedShulkers.values.filter { it.state == "item" }.map { it.entity_id }.toSet()
+                readyEntities.retainAll { (e, _) -> e.id.toString() !in owned }
+                val seenIds = mutableSetOf<Int>()
+                readyEntities.retainAll { (e, _) -> seenIds.add(e.id) }
                 if (readyEntities.isNotEmpty()) {
                     val claimedUUIDs = mutableSetOf<String>()
                     var anyMatched = false
@@ -1959,6 +2004,9 @@ object WTFClient : ClientModInitializer {
                     // A "block" entry can also match if the drop spawned at its
                     // block position (broken by another player, explosion, ...).
                     fun matchableState(e: ShulkerState, entity: ItemEntity): Boolean {
+                        // A record whose box is still sitting in its inventory slot
+                        // did not just land on the ground.
+                        if (e.state == "inv" && stillAtRememberedSlot(player, e)) return false
                         if (e.state == "inv" || e.state == "ex-inv" || e.state == "enderchest") return true
                         if (e.state == "block") {
                             val c = parseVec3(e.coords) ?: return false
@@ -3114,8 +3162,14 @@ object WTFClient : ClientModInitializer {
         // duplicate eviction then stripped one or the other every scan
         // (reported 2026-09-24). The ledger knows better; nothing it holds is
         // in the player's inventory.
+        //
+        // Never the player's own menu: it is "open" all the time, so its ledger
+        // outlives the screen - a box put in the 2x2 grid and handed back to the
+        // inventory when the screen closed stayed excluded from its own record,
+        // and got a second one (found by WtfFuzz, 2026-09-24).
         val inOpenMenu: Set<String> =
-            if (player.containerMenu.containerId == ledgerMenuId) slotLedger.values.toSet() else emptySet()
+            if (player.containerMenu !== player.inventoryMenu && player.containerMenu.containerId == ledgerMenuId)
+                slotLedger.values.toSet() else emptySet()
 
         // Pass 0: position memory, authoritative. A server resync can hand
         // back a stamp that's stale, wrong, or duplicated onto more than one
@@ -3283,7 +3337,7 @@ object WTFClient : ClientModInitializer {
             // not. Whether this exclusion should be relaxed too is still open.
             val match = if (hash == genericEmptyHash(stackType)) null else {
                 val hashCandidates = trackedShulkers.values.filter {
-                    it.uuid !in foundUUIDs && it.uuid !in inOpenMenu && it.contentHash == hash && (it.state == "inv" || it.state == "item" || it.state == "enderchest" || it.state == "block")
+                    it.uuid !in foundUUIDs && it.uuid !in inOpenMenu && it.contentHash == hash && !stillWhereRecorded(it) && (it.state == "inv" || it.state == "item" || it.state == "enderchest" || it.state == "block")
                 }
                 // Prefer candidate last seen at this exact slot so same-hash boxes don't
                 // swap identity across scans. trackedShulkers is a HashMap - iteration
@@ -3316,7 +3370,7 @@ object WTFClient : ClientModInitializer {
                 // matching would stamp the same uuid onto every same-named box
                 // (icon appears on all). Ambiguous ones fall through to discovery.
                 val nameCandidates = trackedShulkers.values.filter {
-                    it.uuid !in foundUUIDs && it.uuid !in inOpenMenu &&
+                    it.uuid !in foundUUIDs && it.uuid !in inOpenMenu && !stillWhereRecorded(it) &&
                         it.happy &&
                         (it.state == "inv" || it.state == "item" || it.state == "enderchest") &&
                         it.type == stackType &&
@@ -3546,10 +3600,17 @@ object WTFClient : ClientModInitializer {
             be.applyComponents(be.collectComponents(), patch)
         }
         
-        val blockHash = if (be != null) {
-            val bType = BuiltInRegistries.BLOCK.getKey(player.level().getBlockState(pos).block).toString()
-            fingerprintContainer(be, bType, be.components().get(DataComponents.CUSTOM_NAME))
-        } else hash
+        // The placed stack, not the block: on the client the block entity is
+        // empty until the server sends its contents, and hashing it then gave
+        // the record an empty box's fingerprint - after which nothing matched
+        // the record by content again (found by WtfFuzz, 2026-09-24). The block
+        // is only the fallback for a stack that could not be fingerprinted.
+        val blockHash = hash.ifEmpty {
+            if (be != null) {
+                val bType = BuiltInRegistries.BLOCK.getKey(player.level().getBlockState(pos).block).toString()
+                fingerprintContainer(be, bType, be.components().get(DataComponents.CUSTOM_NAME))
+            } else ""
+        }
         // The placed stack's CONTAINER component is always accurate at this
         // instant; the block entity may not have its contents synced yet
         // right after placement, which would otherwise overwrite the cache

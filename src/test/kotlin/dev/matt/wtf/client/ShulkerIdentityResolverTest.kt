@@ -165,6 +165,21 @@ class ShulkerIdentityResolverTest {
             map, "ex-inv", 0, "minecraft:shulker_box", "Shulker Box", false, emptySet(), THERE))
     }
 
+    // A box still placed as a block is not the one in this chest, however alike.
+    @Test
+    fun `a record whose box is still placed is not a candidate`() {
+        val map = tracked(
+            entry("placed", state = "block", coords = "7,7,7", hash = "h", happy = true, firstSeen = 1),
+            entry("gone", state = "ex-inv", coords = "", hash = "h", firstSeen = 2),
+        )
+        val got = ShulkerIdentityResolver.resolveTrackedChestStack(
+            map, "h", "Shulker Box", "minecraft:shulker_box", false, emptySet(),
+            genericEmptyHash = EMPTY_HASH, chestState = "ex-inv", chestCoords = HERE,
+            stillWhereRecorded = { it.state == "block" },
+        )
+        assertEquals("gone", got)
+    }
+
     // The same report's second half: the unmarked twin still sitting in the
     // chest it was seen in must not beat the one that vanished and came back.
     @Test
