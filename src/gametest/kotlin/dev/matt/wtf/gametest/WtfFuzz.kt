@@ -614,6 +614,21 @@ private class Fuzzer(
             }
         }
 
+        // What the client itself shows in each inventory slot. After a click the
+        // server refused, landing just as the screen closed, vanilla drops the
+        // correction and the client keeps a ghost - the mod can only follow what
+        // the client shows. Slots where the two disagree are vanilla's, not ours.
+        val clientBoxes = ctx.computeOnClient<Set<Int>, RuntimeException> { mc ->
+            val inv = mc.player!!.inventory
+            (0 until inv.containerSize).filter { isBox(inv.getItem(it)) }.toSet()
+        }
+        val serverBoxes = t.filter { it.spot.kind == "inv" }.map { it.spot.invIndex }.toSet()
+        val desync = (clientBoxes - serverBoxes) + (serverBoxes - clientBoxes)
+        if (desync.isNotEmpty()) {
+            soft.merge("vanilla client/server desync in the inventory", 1, Int::plus)
+            return bad // nothing about the inventory can be judged until vanilla resyncs
+        }
+
         for (mem in members) {
             val here = t.filter { it.fp == mem.fp }
             val rs = recs.filter { it.hash == mem.fp }
@@ -655,6 +670,11 @@ private class Fuzzer(
                 val recKeys = rs.filter { it.state == "inv" }.map { it.coords }.sorted()
                 if (invKeys != recKeys) bad += "${mem.label}: twins in the inventory at $invKeys, records say $recKeys"
                 if (rs.size > mem.twins) soft.merge("${mem.label}: more records than boxes", 1, Int::plus)
+                // A marked record pointing nowhere while every twin is somewhere a
+                // record says it is: the mark is stranded on a ghost.
+                val placedByRecord = here.count { box -> rs.any { r -> matches(r, box.spot) && box.spot.kind in setOf("inv", "cont", "ender", "block", "item") } }
+                val ghosts = rs.filter { r -> r.happy && here.none { box -> matches(r, box.spot) } && (r.coords.isEmpty() || r.state == "ex-inv") }
+                if (placedByRecord == mem.twins && ghosts.isNotEmpty()) bad += "${mem.label}: mark stranded on a record with no box: ${ghosts.joinToString { it.brief() }}"
                 val lit = invSlots.count { it.spot.invIndex in shown }
                 val owed = rs.count { it.happy && it.state == "inv" && it.coords in invKeys }
                 if (lit != owed) bad += "${mem.label}: $lit markers on twins in the inventory, $owed marked records there"
@@ -666,8 +686,18 @@ private class Fuzzer(
         }.take(3).joinToString(" | ")
 
         relogCheck?.let { before ->
+            // No mark may appear or vanish across a relog. A record may move -
+            // but only to where a box with its contents really is: the mod
+            // correcting a location it could not see before (a dispenser that
+            // fired a box onto the ground) is the right answer, not a failure.
             val after = markedSnapshot()
-            if (before != after) bad += "relog changed the marked records: before $before, after $after"
+            if (before.keys != after.keys) bad += "relog changed WHICH records are marked: before ${before.keys}, after ${after.keys}"
+            for ((uuid, was) in before) {
+                val now = after[uuid] ?: continue
+                if (now == was) continue
+                val r = recs.firstOrNull { it.uuid == uuid } ?: continue
+                if (t.none { it.fp == r.hash && matches(r, it.spot) }) bad += "relog moved $uuid from $was to $now, where no such box is"
+            }
             relogCheck = null
         }
         return bad

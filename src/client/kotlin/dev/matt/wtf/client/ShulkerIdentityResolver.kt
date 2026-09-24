@@ -50,7 +50,7 @@ object ShulkerIdentityResolver {
         stampUUID?.takeIf { it in trackedShulkers && it !in claimed }?.let { return it }
         ledgerHint?.let { return it }
         persistedHint?.let { return it }
-        resolveBySlotIndex(trackedShulkers, chestState, slotIndex, stackType, stackName, hasCustomName, claimed, chestCoords)
+        resolveBySlotIndex(trackedShulkers, chestState, slotIndex, stackType, stackName, hasCustomName, claimed, chestCoords, stackHash)
             ?.let { return it }
         return resolveTrackedChestStack(
             trackedShulkers, stackHash, stackName, stackType, hasCustomName, claimed,
@@ -177,11 +177,19 @@ object ShulkerIdentityResolver {
         hasCustomName: Boolean,
         alreadyResolved: Set<String>,
         chestCoords: String = "",
+        stackHash: String = "",
     ): String? {
         if (slotIndex < 0) return null
         val match = trackedShulkers.values.firstOrNull {
             it.uuid !in alreadyResolved &&
                 inContainer(it, chestState, chestCoords) &&
+                // Same slot, different contents: a different box. The ender chest
+                // changes where the mod cannot see - another client, a plugin -
+                // and an unnamed record used to latch onto whatever unnamed box
+                // now filled its slot, mark and all (found by WtfFuzz, seed 17).
+                // The fingerprint no longer drifts (stamps are stripped before
+                // hashing, counts are in since v18), so it can be asked.
+                (stackHash.isEmpty() || it.contentHash.isEmpty() || it.contentHash == stackHash) &&
                 it.slotIndex == slotIndex &&
                 it.type == stackType &&
                 ledgerEntryMatchesStack(it, stackName, stackType, hasCustomName)

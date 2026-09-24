@@ -180,6 +180,16 @@ class ShulkerIdentityResolverTest {
         assertEquals("gone", got)
     }
 
+    // WtfFuzz seed 17: an ender slot changed where the mod could not see.
+    @Test
+    fun `slot continuity refuses a box with different contents`() {
+        val map = tracked(entry("old", state = "enderchest", slotIndex = 0, name = "Shulker Box", hash = "old-contents", happy = true))
+        assertNull(ShulkerIdentityResolver.resolveBySlotIndex(
+            map, "enderchest", 0, "minecraft:shulker_box", "Shulker Box", false, emptySet(), "", "new-contents"))
+        assertEquals("old", ShulkerIdentityResolver.resolveBySlotIndex(
+            map, "enderchest", 0, "minecraft:shulker_box", "Shulker Box", false, emptySet(), "", "old-contents"))
+    }
+
     // The same report's second half: the unmarked twin still sitting in the
     // chest it was seen in must not beat the one that vanished and came back.
     @Test

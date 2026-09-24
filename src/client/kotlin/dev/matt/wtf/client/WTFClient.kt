@@ -245,16 +245,14 @@ object WTFClient : ClientModInitializer {
                 val pos = BlockPos(c[0], c[1], c[2])
                 !level.isLoaded(pos) || level.getBlockState(pos).block is net.minecraft.world.level.block.ShulkerBoxBlock
             }
-            // The entity id does not survive a relog, so an id that no longer
-            // resolves is not proof the box was picked up: a matching item still
-            // lying where the record says counts as still there (found by
-            // WtfFuzz, seed 14 - after a relog the marked twin on the ground
-            // handed its mark to the unmarked one in the hotbar).
-            "item" -> e.entity_id.toIntOrNull()?.let { level.getEntity(it) } != null ||
-                parseVec3(e.coords)?.let { (x, y, z) ->
-                    level.getEntitiesOfClass(ItemEntity::class.java, net.minecraft.world.phys.AABB(x - 1.5, y - 1.5, z - 1.5, x + 1.5, y + 1.5, z + 1.5))
-                        .any { isShulkerItem(it.item) && fingerprintFromItem(it.item) == e.contentHash }
-                } == true
+            // Never, for a box on the ground. Its record leaves "item" only through
+            // the paths built for that - the take packet, the vanish check with
+            // real evidence, a hopper making it last-known - and content matching
+            // may have it after that. Looking for the entity instead raced the
+            // network: after a relog the ground item arrived after the scan, and
+            // the unmarked twin in the hotbar took the marked twin's record
+            // (found by WtfFuzz, seed 14).
+            "item" -> true
             else -> false
         }
     }
@@ -1021,12 +1019,19 @@ object WTFClient : ClientModInitializer {
     // silently splitting its ledger/persisted history in two. Always resolve
     // to the same canonical half (lower x, tie-break lower z) regardless of
     // which side was actually clicked.
+    //
+    // The partner is the one the block says it is connected to. This used to
+    // take any neighbouring block of the same kind, so two single chests side
+    // by side were one chest, and in a wall of double chests a half could pair
+    // with the NEIGHBOURING double's half - one physical chest under two
+    // coordinates depending on the side clicked (found by WtfFuzz, seed 12).
     private fun canonicalChestPos(pos: BlockPos, level: Level): BlockPos {
-        val blockId = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).block).toString()
-        if (!blockId.contains("chest") || blockId.contains("ender")) return pos
-        val partner = listOf(pos.north(), pos.south(), pos.east(), pos.west()).firstOrNull { np ->
-            BuiltInRegistries.BLOCK.getKey(level.getBlockState(np).block).toString() == blockId
-        } ?: return pos
+        val state = level.getBlockState(pos)
+        if (state.block !is net.minecraft.world.level.block.ChestBlock ||
+            !state.hasProperty(net.minecraft.world.level.block.ChestBlock.TYPE) ||
+            state.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) == net.minecraft.world.level.block.state.properties.ChestType.SINGLE
+        ) return pos
+        val partner = pos.relative(net.minecraft.world.level.block.ChestBlock.getConnectedDirection(state))
         return if (partner.x < pos.x || (partner.x == pos.x && partner.z < pos.z)) partner else pos
     }
 
@@ -3392,6 +3397,14 @@ object WTFClient : ClientModInitializer {
                 // could pick a DIFFERENT same-hash candidate on a later scan and
                 // re-duplicate the uuid stamp onto more than one physical stack.
                 hashCandidates.firstOrNull { it.coords == ss.second }
+                    // A record the click ledger took out of the player's slots into
+                    // a menu slot is "inv" with no slot - in transit. A box coming
+                    // back (the 2x2 grid hands its items back on close) is that one,
+                    // not an older record that happens to share its contents; the
+                    // oldest-first rule gave a returning marked twin's identity to a
+                    // stale twin record and stranded the mark (WtfFuzz, seed 17).
+                    ?: hashCandidates.filter { it.state == "inv" && it.coords.isEmpty() }
+                        .maxByOrNull { it.last_update_time.toLongOrNull() ?: 0L }
                     ?: hashCandidates.minByOrNull { if (it.firstSeen > 0) it.firstSeen else Long.MAX_VALUE }
             }
 

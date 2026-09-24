@@ -106,6 +106,18 @@ class Harness(val ctx: ClientGameTestContext) {
         ctx.waitTicks(10)
     }
 
+    // A right-click on exactly this block - the crosshair can clip a neighbour.
+    fun openExact(pos: BlockPos) {
+        ctx.runOnClient<RuntimeException> { mc ->
+            val p = mc.player!!
+            val face = net.minecraft.core.Direction.getApproximateNearest(p.x - (pos.x + 0.5), 0.0, p.z - (pos.z + 0.5))
+            val hit = net.minecraft.world.phys.Vec3.atCenterOf(pos).add(face.stepX * 0.5, 0.0, face.stepZ * 0.5)
+            mc.gameMode!!.useItemOn(p, net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.phys.BlockHitResult(hit, face, pos, false))
+        }
+        ctx.waitFor({ it.gui.screen() is AbstractContainerScreen<*> }, 100)
+        ctx.waitTicks(10)
+    }
+
     // Open and return as soon as the screen exists - for checks that care what
     // the first tick after the server's container packet looks like.
     fun openAtNow(pos: BlockPos) {

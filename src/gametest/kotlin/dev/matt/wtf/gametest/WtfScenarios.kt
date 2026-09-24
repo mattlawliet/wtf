@@ -55,6 +55,7 @@ class WtfScenarios : FabricClientGameTest {
                 gridRoundTrip(h)
                 placeAndBreakAMarkedTwin(h)
                 hopperSnatchRace(h)
+                adjacentChests(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -654,6 +655,53 @@ class WtfScenarios : FabricClientGameTest {
             h.cmd("item replace block ${below.x} ${below.y} ${below.z} container.0 with minecraft:air")
             h.ctx.waitTicks(30)
         }
+    }
+
+    // Found by WtfFuzz (seed 12): two single chests side by side were one
+    // chest to the mod - canonicalChestPos paired any neighbouring chest block.
+    // A storage wall of double chests has the same shape: a half next to the
+    // NEIGHBOURING double's half.
+    private fun adjacentChests(h: Harness) = h.scenario("adjacent chests keep their own identity") {
+        val a = h.area()
+        // Two singles, side by side, same facing.
+        val s1 = a.north(2)
+        val s2 = s1.east()
+        h.cmd("setblock ${s1.x} ${s1.y} ${s1.z} minecraft:chest[facing=south,type=single]")
+        h.cmd("setblock ${s2.x} ${s2.y} ${s2.z} minecraft:chest[facing=south,type=single]")
+        // Two doubles in a row: [d1 d1'][d2 d2'].
+        val d1 = a.south(2).west()
+        h.cmd("setblock ${d1.x} ${d1.y} ${d1.z} minecraft:chest[facing=north,type=left]")
+        h.cmd("setblock ${d1.x + 1} ${d1.y} ${d1.z} minecraft:chest[facing=north,type=right]")
+        h.cmd("setblock ${d1.x + 2} ${d1.y} ${d1.z} minecraft:chest[facing=north,type=left]")
+        h.cmd("setblock ${d1.x + 3} ${d1.y} ${d1.z} minecraft:chest[facing=north,type=right]")
+        h.put("hotbar.0", h.box("InS2", h.uniqueFill()))
+        h.put("hotbar.1", h.box("InD1", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.markInHand(1)
+        h.openExact(s2)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val r1 = h.one("InS2")
+        h.note("InS2 recorded at ${r1.coords} (it is in ${s2.x},${s2.y},${s2.z})")
+        h.check(r1.coords == "${s2.x},${s2.y},${s2.z}", "the box in the second single chest is recorded at ${r1.coords}")
+        // Into the first double through its right-hand half...
+        val d1r = d1.east()
+        h.openExact(d1r)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(1)))
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val r2 = h.one("InD1")
+        h.note("InD1 recorded at ${r2.coords}")
+        val d1Keys = setOf("${d1.x},${d1.y},${d1.z}", "${d1r.x},${d1r.y},${d1r.z}")
+        h.check(r2.coords in d1Keys, "the box in the first double chest is recorded at ${r2.coords}, outside it")
+        // ...and open it again through the left half: same chest, same identity.
+        h.openExact(d1)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val r3 = h.one("InD1")
+        h.check(r3.coords == r2.coords && r3.state == "ex-inv", "reopening through the other half moved the record: ${r2.coords} -> ${r3.state}/${r3.coords}")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in
