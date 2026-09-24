@@ -2,7 +2,7 @@
 id: "005"
 title: The anvil leaves the location lying
 type: task
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -121,3 +121,8 @@ which is true again seconds later - vanilla returns anvil inputs to the inventor
 - close the anvil with the box **still inside** → it returns to the inventory, next scan finds it
   at a real slot (the ticket's stated outcome, the "left inside" branch);
 - contrast, must still hold: box into a real chest → `ex-inv` exactly as before.
+
+## Closed 2026-09-24: shipped in 2.4.1
+
+The repro above was run on 2026-09-17 and the fix narrowed to `ItemCombinerMenu` before release -
+see commit `86d2c9f`. This ticket had simply never been flipped. No further change.

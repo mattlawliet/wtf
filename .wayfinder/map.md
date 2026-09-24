@@ -54,7 +54,9 @@ container identity through `ShulkerIdentityResolver.resolveChestSlot` and nothin
 paths read-only, mixin entry points off the network thread.
 
 **The one fact under all of it.** `wtf:uuid` is a client-only stamp and the server wipes it on
-every resync. Everything that reads it needs a fallback, and the fallback is the content
+every resync. (Corrected 2026-09-24: the wipe on every *click* round-trip was ours, not the
+server's - see [016](tickets/016-what-the-scenario-harness-found.md). Full resyncs and relogs
+still wipe it.) Everything that reads it needs a fallback, and the fallback is the content
 fingerprint - which cannot tell two content-identical boxes apart. That ceiling is the source of
 most of the potential pile.
 
@@ -133,6 +135,34 @@ most of the potential pile.
   because item 15 showed the persisted chest ledger carries identity where it matters. Promoted:
   the menu-index/container-slot confusion, which has a reported symptom that fits it, and the
   half of the durability work only a killed process can reach.
+
+- **[Kill the client mid-write](tickets/014-kill-the-client-mid-write.md): newest readable
+  first.** `.tmp` -> primary -> `.bak`, an unreadable primary quarantined to `.corrupt` so it is
+  never rotated over a good backup. 40 real SIGKILLs of a JVM saving in a loop, the newest
+  complete save loaded every time; the old order would have lost it 29 times. fsync untested.
+
+- **[The offhand swap nobody sees](tickets/015-the-offhand-swap-nobody-sees.md): followed from
+  the packet.** Worse than written: two marked boxes, one per hand, traded records outright on F.
+  The outgoing swap packet is recorded and applied once the server has answered for both hands.
+
+- **[Identical boxes](tickets/010-identical-boxes-that-move-together.md) and
+  [one box, two records](tickets/003-one-box-two-records.md): demonstrated, closed.** 3 and 27
+  identical boxes through a chest in single ticks keep their identities; hopper, resync-in-chest
+  and ender-relog each leave one record per box. No orphan detector.
+
+- **[The inventory mods](tickets/009-the-inventory-mods-he-actually-runs.md): the whole suite
+  again beside them.** All pass with itemscroller, malilib, tweakeroo and peek loaded; 0.21 ms
+  per mass-move click. Hand restock untested (he has it off).
+
+- **[What the harness found](tickets/016-what-the-scenario-harness-found.md): three defects
+  nobody had ticketed.** Click hashes carried the stamp, so the server corrected every click and
+  fast clicks left ghost boxes; position memory handed identities to different boxes; dyeing
+  kept the old colour. All fixed, each with a scenario that failed first.
+
+- **How "tested" works now.** `src/gametest` drives a real client against a real dedicated
+  server in one JVM, under Xvfb, with no one at the keyboard: `xvfb-run -a ./gradlew
+  runClientGameTest`, results in `build/run/clientGameTest/wtf-scenarios.txt`. It reads the
+  mod's state by reflection, because the save drops unmarked records.
 
 ## Not yet specified
 

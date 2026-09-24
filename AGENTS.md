@@ -35,3 +35,18 @@ Every collection in `WTFClient` is unsynchronized.
 Render paths are read-only. If render detects state that needs repairing, set a
 flag and let the tick handler fix it — render runs at frame rate, so mutating
 there makes the repair rate scale with FPS (see `dedupeOpenContainerStamps`).
+
+## Scenario tests
+`xvfb-run -a ./gradlew runClientGameTest` runs `src/gametest`: a real client
+against a real dedicated server, no window on the desktop, results in
+`build/run/clientGameTest/wtf-scenarios.txt` and per-scenario mod logs beside
+it. `WTF_SCENARIOS=<regex>` runs a subset; `WTF_GAMETEST_MODS=run/mods` loads
+other mods' jars too. Anything that changes identity, the ledger or the scan
+should come with a scenario that fails before the change.
+
+## Stamps and the server
+A click packet hashes predicted stacks; `MultiPlayerGameModeMixin` hashes them
+without `wtf:uuid`. Anything that sends a stack's hash or contents to the
+server must strip the stamp first, or the server "corrects" it and a fast
+second click gets overwritten by the correction.
+

@@ -2,7 +2,7 @@
 id: "014"
 title: Kill the client mid-write
 type: task
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -53,3 +53,27 @@ Open inside that:
 A `.tmp` produced by a real interrupted write and recovered from on the next launch, the
 zero-length rotate refusal demonstrated, and fsync recorded honestly as whatever the test actually
 proves.
+
+## Closed 2026-09-24: newest readable first, killed for real
+
+**The fix.** `load()` now goes `.tmp` -> primary -> `.bak`, and the existence guard counts `.tmp`.
+A `.tmp` that parses is newer than anything on disk by construction (every completed write
+renames it away); one that does not parse was killed mid-write and the primary beside it is
+intact. That ordering and the file handling moved to `SaveFiles.kt`, which has no Minecraft in
+it so it can be tested off the game.
+
+**The third open question - `.bak` overwritten after a salvage - was real.** Recovering from
+`.bak` or `.tmp` left an unreadable primary in place, and the next save rotated it over the good
+`.bak`. An unreadable primary is now moved to `moods.json.corrupt` once something else has been
+recovered.
+
+**How it was tested.** `SaveFilesTest` pins each on-disk state a kill can leave, then does it
+for real: a child JVM saves in a loop through the shipped `writeAtomically` and is SIGKILLed at
+random moments, 40 times, loading after each kill the way the mod does. Half the rounds widen
+the between-renames window with a test-only hook (`betweenRenames`, never passed by the mod) so
+the one window that matters is actually hit. Result: 21 kills between the renames, 6 mid-write,
+19 with the primary in place; the newest complete save loaded every time, where the old order
+would have lost it 29 times. The zero-length rotate refusal has its own case.
+
+**fsync, recorded honestly:** not tested. A killed process keeps the page cache; only a power
+cut proves the bytes reached the disk. The ordering is proven, the durability is reasoned.

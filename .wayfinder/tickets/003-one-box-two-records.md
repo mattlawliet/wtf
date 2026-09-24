@@ -2,7 +2,7 @@
 id: "003"
 title: One box, two records
 type: task
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -88,3 +88,21 @@ Same uuid before and after, and **zero** `scan: new shulker discovered` / `assig
 after it. The rename bridge ran and no orphan was minted - which is the exact path this ticket
 named as the likely culprit, now shown rather than argued. One of the four re-identification
 paths the ticket lists; hopper extraction, resync-in-a-chest and ender-relog are still unrun.
+
+## Closed 2026-09-24: no duplicate on any stamp-losing path; no detector
+
+All four paths now shown, each as a client gametest against a dedicated server:
+
+- **anvil rename** - 2026-09-17, above.
+- **hopper extraction** - a marked box moved into chest A, a locked hopper under it opened
+  onto chest B; opening B found the same record (`chest seed s0 -> <uuid> (hash)`), one record.
+- **full resync with the chest open** - `sendAllDataToRemote()` from the server while the box
+  sat in the chest and a second marked box stayed in the hotbar. The resync did wipe stamps
+  (the hotbar box logged `restamped`); both records survived, one each.
+- **relog with the box in the ender chest** - one record, same uuid, still marked.
+
+**Decision on orphans: no detector.** The only positionless look-alike pairs on disk are in the
+out-of-scope 26.1.2 world, none of the paths above produces one, and manual removal through the
+grid already exists. Reopen if a 26.2 save ever grows one.
+
+Found on the way, fixed in 016: position memory handing an identity to a *different* box.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.4.2-rc.1
+
+Tested by the new client gametests rather than by hand: a real client driving a
+real dedicated server under Xvfb, fourteen scenarios, all passing - and all
+passing again with itemscroller, malilib, tweakeroo and peek loaded.
+
+- **Fast clicks no longer leave a ghost box on the cursor.** Every click told
+  the server a hash that included the mod's own stamp, so the server
+  "corrected" every click; a correction that arrived after the next click had
+  been made overwrote it. That was also the stamp wipe on every click that the
+  mod spent so much effort repairing - it now happens about a fifth as often.
+- **F with no screen open is followed.** Two marked boxes swapped between the
+  hands no longer trade records, and the move is logged like any other.
+- **A different box landing in a slot another marked box just left** no longer
+  inherits its identity and mark.
+- **Dyeing a marked box** keeps its record and now its colour too.
+- **A crash between the save's two renames no longer loses the last save**,
+  and a corrupt save file is set aside as `moods.json.corrupt` instead of being
+  rotated over the good backup.
+- Fabric Loader 0.19.3 (peek needs it).
+
 ## 2.4.1
 
 Two defects from the first played session on 2.4.0, both in the anvil.

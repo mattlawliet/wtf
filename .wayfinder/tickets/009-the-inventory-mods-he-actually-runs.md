@@ -2,7 +2,7 @@
 id: "009"
 title: The inventory mods he actually runs
 type: task
-status: open
+status: closed
 assignee: claude (session 2026-09-15)
 blocked_by: []
 parent: map
@@ -75,3 +75,22 @@ slot 7`, and the reverse). What the run exposed were three defects of our own:
 Still untested here: peek (wants Fabric Loader 0.19.3, the project pins 0.19.2), tweakeroo's hand
 restock, villager and crafting moves, and the volume question - whether two full menu snapshots
 per click cost anything visible during a mass-move.
+
+## Closed 2026-09-24: the scenarios, run again beside his mods
+
+`WTF_GAMETEST_MODS=run/mods` loads itemscroller, malilib, tweakeroo and peek into the client
+gametests and runs every scenario beside them. All pass.
+
+- **peek**: the loader pin is now 0.19.3, so it loads in the dev client (it is in `run/mods`).
+  Hovering a marked box in the inventory with peek's preview up - no crash, mark intact.
+- **the volume question**: 27 shift-clicks in one tick cost 5.6 ms in total, **0.21 ms per
+  click**, with both menu snapshots. Not visible.
+- **crafting**: dyeing a marked box - found a defect, fixed in 016.
+- **fast clicks** (what itemscroller's cursor moves do): found the ghost-cursor defect, fixed
+  in 016.
+- **tweakeroo hand restock: untested.** Its restock runs from its own hooks around a right-click
+  use and the harness's key press does not reach them; the scenario reports UNTESTED rather than
+  passing. He has the tweak switched off (`tweakHandRestock: false` in the instance), so this was
+  not chased further.
+- **villager moves: not run.** Villagers do not trade shulker boxes; a box moved within the
+  inventory while a merchant screen is open is an ordinary menu click.

@@ -2,7 +2,7 @@
 id: "010"
 title: Identical boxes that move together
 type: grilling
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -109,3 +109,13 @@ history. The count stays right, which is what the player reads.
 
 **Still to demonstrate:** three identical boxes moved in one gesture, coming back with three
 records rather than one and two ghosts.
+
+## Closed 2026-09-24: demonstrated, at 3 and at 27
+
+The open demo, run in the client gametests against a dedicated server: three identical marked
+boxes shift-clicked into a chest in **one tick**, then out again in one tick - three records
+come back, same three uuids, three distinct slots, all still marked. Then the same at full
+size: 27 identical unmarked boxes each way, one tick per direction - 27 records, identities
+neither minted nor lost. With itemscroller, malilib, tweakeroo and peek loaded, the same.
+The recovery pass's claim-the-oldest rule was never reached in either: the click ledger carried
+every box, which is the path that matters for a mass move.

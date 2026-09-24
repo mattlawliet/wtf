@@ -2,7 +2,7 @@
 id: "015"
 title: The offhand swap nobody sees
 type: defect
-status: open
+status: closed
 assignee:
 blocked_by: []
 parent: map
@@ -49,3 +49,23 @@ Two questions, and the second is the one that matters:
 
 Pressing F outside a GUI logs the move in the same spelling a GUI swap does, and a box
 with an identical twin survives the swap without the two records trading places.
+
+## Closed 2026-09-24: the packet fork, and a worse case than the ticket named
+
+Measured before fixing, in the new client gametests (`src/gametest`, a real client against a
+real dedicated server): with a marked box in **each** hand, F made the two records trade places
+outright - pass 0 still trusted the old slots, and stamped each hand with the other box's
+record. Not a coin flip: every time, for boxes that differ.
+
+**The fix is the first fork.** A mixin on the outgoing `ServerboundPlayerActionPacket
+(SWAP_ITEM_WITH_OFFHAND)` records who was in each hand and the two `ItemStack` objects. When the
+server has replaced both - a slot packet swaps the object, nothing else here does - and the new
+hands hold what the old ones did, both records move and their stamps go back on, before any
+scan can read the old slots. Logged as `click: hotbar:3 > offhand Left (8a2f613b)`, the GUI
+spelling. Nothing is predicted locally: a plugin can cancel the swap, and then no answer comes
+and the pending swap times out with nothing moved. Two identical boxes swapped get no answer
+either (the server sees no change), which is also correct.
+
+Scenarios, all passing: two marked boxes swapped; the ticket's own case with an identical twin
+placed nearby (no hash match is reached any more); F inside the inventory screen, which still
+goes through the click ledger.
