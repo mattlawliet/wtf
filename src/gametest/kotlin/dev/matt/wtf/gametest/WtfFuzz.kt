@@ -48,6 +48,10 @@ class WtfFuzz : FabricClientGameTest {
             setProperty("generate-structures", "false")
         }
         var failed = 0
+        // Silent: the window is virtual, the speakers are not.
+        ctx.runOnClient<RuntimeException> { mc ->
+            mc.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0)
+        }
         ctx.worldBuilder().createServer(props).use { server ->
             h.server = server
             var conn = server.connect()
@@ -63,7 +67,7 @@ class WtfFuzz : FabricClientGameTest {
             try {
                 joined()
                 seeds.forEachIndexed { i, seed ->
-                    val f = Fuzzer(h, seed, steps, i, relog)
+                    val f = Fuzzer(h, seed, steps, i, relog, seeds.size)
                     if (!f.run()) failed++
                     report.append(f.report)
                     File(h.gameDir, "wtf-fuzz.txt").writeText("WTF fuzz - $failed of ${i + 1} seeds failed\n$report")
@@ -96,6 +100,7 @@ private class Fuzzer(
     val steps: Int,
     val idx: Int,
     val relog: () -> Unit,
+    val seedCount: Int = 1,
 ) {
     val report = StringBuilder()
     private val rnd = Random(seed)
@@ -765,6 +770,13 @@ private class Fuzzer(
         lastTruth = truth()
 
         for (step in 1..steps) {
+            // One line per step on stdout, and the latest in a file - so a run
+            // can be watched: tail -f the gradle output or cat the file.
+            val done = idx * steps + step - 1
+            val pct = 100 * done / (seedCount * steps)
+            val line = "[wtf-fuzz] seed $seed (${idx + 1}/$seedCount) step $step/$steps - $pct% overall"
+            println(line)
+            File(h.gameDir, "wtf-fuzz-progress.txt").writeText(line + "\n")
             val from = h.logLines().size
             val before = lastTruth
             lastToggled = null

@@ -14,6 +14,10 @@ class WtfScenarios : FabricClientGameTest {
     override fun runTest(ctx: ClientGameTestContext) {
         // Fuzzing is its own run (WtfFuzz); the scenarios step aside for it.
         if (System.getenv("WTF_FUZZ") != null) return
+        // Silent: the window is virtual, the speakers are not.
+        ctx.runOnClient<RuntimeException> { mc ->
+            mc.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0)
+        }
         val h = Harness(ctx)
         val props = Properties().apply {
             setProperty("level-type", "minecraft:flat")
