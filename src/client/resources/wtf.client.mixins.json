@@ -11,6 +11,7 @@
 		"ClientPacketListenerMixin",
 		"AbstractContainerMenuMixin",
 		"LocalPlayerMixin",
+		"ClientCommonPacketListenerImplMixin",
 		"EntityAccessor"
 	],
 	"injectors": {

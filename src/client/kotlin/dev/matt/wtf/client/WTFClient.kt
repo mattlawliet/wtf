@@ -742,6 +742,95 @@ object WTFClient : ClientModInitializer {
         }
     }
 
+    // F with no screen open (ticket 015). The server does the swap and answers
+    // with fresh, stamp-less copies of both hands, and the client never moved
+    // anything itself - so for the scan it looks like two boxes appearing out of
+    // nowhere while position memory still names the old slots. With a marked box
+    // in each hand, pass 0 then stamped each hand with the OTHER box's record:
+    // the records traded places, measured in WtfScenarios. With one box and an
+    // empty offhand it fell to the hash match, which is ticket 010's coin flip
+    // reached without opening anything, and it printed no click: line at all.
+    //
+    // So the swap is recorded when the packet goes out and applied when the
+    // server has answered for both hands, in the same click: spelling a GUI swap
+    // uses. Not predicted locally: a server plugin can cancel the swap, and then
+    // nothing comes back - the entry just times out and nothing has moved.
+    private class PendingHandSwap(
+        val selected: Int,
+        val main: ItemStack,
+        val off: ItemStack,
+        val mainUUID: String?,
+        val offUUID: String?,
+        val deadline: Int,
+    )
+    private var pendingHandSwap: PendingHandSwap? = null
+
+    fun onHandSwapSent() {
+        if (!onMainThread()) return
+        val player = Minecraft.getInstance().player ?: return
+        if (player.isSpectator) return
+        val inv = player.inventory
+        val selected = inv.selectedSlot
+        val main = inv.getItem(selected)
+        val off = inv.getItem(OFFHAND_SLOT)
+        // Who is in each hand right now, the way pass 0 would answer it.
+        fun owner(stack: ItemStack, key: String): String? {
+            if (stack.isEmpty || !isTrackableShulker(stack)) return null
+            return trackedShulkers.values.firstOrNull { it.state == "inv" && it.coords == key }?.uuid
+                ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
+        }
+        val mainUUID = owner(main, inventorySlotToKey(selected))
+        val offUUID = owner(off, OFFHAND_POS)
+        if (mainUUID == null && offUUID == null) return
+        pendingHandSwap = PendingHandSwap(selected, main, off, mainUUID, offUUID, tickCounter + 100)
+    }
+
+    // Runs every tick and at the top of every scan, so pass 0 never reads the
+    // old slots against the new stacks. "Answered" is object identity: a slot
+    // packet replaces the ItemStack in the slot, nothing else here does. Two
+    // identical boxes swapped produce no answer at all - the server sees nothing
+    // changed - and then nothing has changed for us either.
+    private fun resolveHandSwap(player: Player) {
+        val p = pendingHandSwap ?: return
+        val inv = player.inventory
+        val main = inv.getItem(p.selected)
+        val off = inv.getItem(OFFHAND_SLOT)
+        if (main === p.main || off === p.off) {
+            if (tickCounter > p.deadline) {
+                pendingHandSwap = null
+                log("swap: F with no screen was never answered, dropped")
+            }
+            return
+        }
+        pendingHandSwap = null
+        fun same(a: ItemStack, b: ItemStack) =
+            (a.isEmpty && b.isEmpty) ||
+                (!a.isEmpty && !b.isEmpty && a.count == b.count && a.item == b.item &&
+                    fingerprintFromItem(a) == fingerprintFromItem(b))
+        if (!same(off, p.main) || !same(main, p.off)) {
+            log("swap: F with no screen was answered with something other than a swap, left to the scan")
+            return
+        }
+        val mainKey = inventorySlotToKey(p.selected)
+        val now = System.currentTimeMillis().toString()
+        for ((uuid, stack, from, to) in listOf(
+            SwapLeg(p.mainUUID, off, mainKey, OFFHAND_POS),
+            SwapLeg(p.offUUID, main, OFFHAND_POS, mainKey),
+        )) {
+            val entry = uuid?.let { trackedShulkers[it] } ?: continue
+            entry.coords = to
+            entry.last_update_time = now
+            injectItemUUID(stack, entry.uuid)
+            // logClickMove's spelling - for the player's own slots its label IS
+            // the key - so a grep for one gesture finds both.
+            log("click: $from > $to ${entry.name} (${entry.uuid.take(8)})")
+            if (entry.happy) trace("§7moved§f §e${entry.name}§f: $from §7→§f $to")
+        }
+        save()
+    }
+
+    private data class SwapLeg(val uuid: String?, val stack: ItemStack, val from: String, val to: String)
+
     // The scan's own key space for stacks the player is carrying - "hotbar:1",
     // "inv:12", "offhand", "cursor" - which is what position memory is keyed by.
     // Null for a container slot: those belong to the chest path, and a box in a
@@ -2145,6 +2234,8 @@ object WTFClient : ClientModInitializer {
                 logWriter?.flush()
             }
 
+            resolveHandSwap(player)
+
             if (scanQueued) {
                 if (throttleTicks > 0 || postJoinGraceTicks > 0) {
                     if (throttleTicks > 0) throttleTicks--
@@ -2903,6 +2994,7 @@ object WTFClient : ClientModInitializer {
     }
 
     private fun performInventoryScan(level: Level, player: Player) {
+        resolveHandSwap(player)
         val inv = player.inventoryMenu
         val currentSlot = player.inventory.selectedSlot
         val heldStack = player.inventoryMenu.getSlot(currentSlot).item
@@ -3638,6 +3730,7 @@ object WTFClient : ClientModInitializer {
     // drift apart.
     private fun resetWorldState() {
         trackedShulkers.clear()
+        pendingHandSwap = null
         transitOrder.clear()
         pendingItemEntities.clear()
         pendingDropEntities.clear()

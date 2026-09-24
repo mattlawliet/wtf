@@ -30,6 +30,21 @@ loom {
 	}
 }
 
+// Scenario tests that drive a real client against a real dedicated server in
+// one JVM: `xvfb-run -a ./gradlew runClientGameTest` (see src/gametest). They
+// are what "tested in the dev client" means without a person at the keyboard -
+// the server wipes stamps exactly as a live one does, which singleplayer never
+// shows. Results land in build/run/clientGameTest/wtf-scenarios.txt.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "wtf-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
 // ShulkerIdentityResolver is pure (maps in, uuid out), so its tests run on a
 // plain JVM - no Minecraft bootstrap. Wire the client source set onto the test
 // classpath so they can see it.
