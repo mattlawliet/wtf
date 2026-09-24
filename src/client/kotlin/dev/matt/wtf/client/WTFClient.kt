@@ -576,6 +576,10 @@ object WTFClient : ClientModInitializer {
         // stamp (survives local click prediction even though slotLedger
         // never saw it) so the move is still caught instantly instead of
         // waiting on the slower packet-confirmed repair pass.
+        fun heldElsewhere(uuid: String, pos: String) =
+            slotLedger.any { (k, v) -> v == uuid && k != pos } ||
+                menu.slots.any { ledgerPosKey(it.index) != pos && getItemUUID(it.item) == uuid }
+
         fun resolveUUID(pos: String, stack: ItemStack): String? =
             slotLedger[pos]
                 ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
@@ -596,7 +600,13 @@ object WTFClient : ClientModInitializer {
                 // how an anvil rename lost its identity (the ledger never saw
                 // the move, adoptRename never ran, and the renamed box was
                 // adopted afterwards as a brand new entry).
-                ?: fingerprintOwner(stack)
+                // ...unless that record's own box is visibly somewhere else in this
+                // menu. Two identical boxes in a chest, one marked: the unmarked
+                // twin has no record, so the fingerprint had exactly one owner to
+                // offer - the marked box's - and picking the twin up handed it the
+                // marked identity while the real one lost its stamp to the
+                // duplicate eviction. Reported from the dev client 2026-09-24.
+                ?: fingerprintOwner(stack)?.takeIf { !heldElsewhere(it, pos) }
 
         // Positions whose tracked shulker left, and positions that gained a
         // (new or different) shulker stack this click.
@@ -1099,7 +1109,12 @@ object WTFClient : ClientModInitializer {
                 .mapNotNull { getItemUUID(it.item) }.toSet()
         } else emptySet()
         val claimed = (slotLedger.values + invStampedUUIDs).toMutableSet()
-        for (slot in menu.slots) {
+        // Slots the persisted ledger names go first. Per-slot order let an
+        // earlier slot's content-hash match claim a record the ledger had
+        // pinned to a LATER slot - with identical twins, the unmarked one took
+        // the marked identity on every reopen.
+        val pinned = persistedChestLedger[chestLoc]?.keys ?: emptySet()
+        for (slot in menu.slots.sortedBy { if (ledgerPosKey(it.index) in pinned) 0 else 1 }) {
             if (player != null && slot.container == player.inventory) continue
             val stack = slot.item
             if (stack.isEmpty || !isTrackableShulker(stack)) continue
@@ -2529,7 +2544,7 @@ object WTFClient : ClientModInitializer {
     // the marker died the moment it crossed into the container (and stayed dead
     // on reopen, since the stamp never came back).
     private val markedMenuSlots = mutableSetOf<Int>()
-    private val markerMenuCache = mutableMapOf<Int, Pair<Int, Boolean>>()
+    private val markerMenuCache = mutableMapOf<Int, Pair<Int, String>>()
     private var markerMenuId = Int.MIN_VALUE
 
     private fun refreshMarkerCache(player: Player) {
@@ -2599,6 +2614,13 @@ object WTFClient : ClientModInitializer {
         }
         markedMenuSlots.clear()
         if (menu === player.inventoryMenu) return
+        // Same rule as the inventory above, for the open container's own slots.
+        // A slot that can say who it is - chest ledger, then stamp - answers for
+        // itself, once per identity. The rest are allocated by COUNT: one marked
+        // record with these contents still unaccounted for lights exactly one
+        // stack. Deciding per stack lit every twin of a marked box (reported
+        // 2026-09-24: mark one of two identical pink boxes, both show the icon).
+        val leftovers = mutableListOf<Pair<Int, String>>()
         for (slot in menu.slots) {
             if (slot.container === player.inventory) continue
             val stack = slot.item
@@ -2606,43 +2628,42 @@ object WTFClient : ClientModInitializer {
                 markerMenuCache.remove(slot.index)
                 continue
             }
-            val hash = ItemStack.hashItemAndComponents(stack)
-            val cached = markerMenuCache[slot.index]
-            val marked = if (cached != null && cached.first == hash) cached.second else {
-                // Ledger before fingerprint: the ledger knows which uuid this
-                // exact slot holds, which same-content boxes cannot be told
-                // apart by.
-                val viaLedger = slotLedger[ledgerPosKey(slot.index)]
-                    ?.let { trackedShulkers[it]?.happy == true }
-                (viaLedger ?: resolveMarked(stack)).also { markerMenuCache[slot.index] = hash to it }
+            val uuid = slotLedger[ledgerPosKey(slot.index)]
+                ?: getItemUUID(stack)?.takeIf { it in trackedShulkers }
+            if (uuid != null && claimed.add(uuid)) {
+                if (trackedShulkers[uuid]?.happy == true) markedMenuSlots.add(slot.index)
+                continue
             }
-            if (marked) markedMenuSlots.add(slot.index)
+            // The fingerprint hashes the box's contents - cached per slot against
+            // the stack's own hash, since this runs every tick.
+            val hash = ItemStack.hashItemAndComponents(stack)
+            val fp = markerMenuCache[slot.index]?.takeIf { it.first == hash }?.second
+                ?: run {
+                    val generic = genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())
+                    val f = fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() && it != generic } ?: ""
+                    markerMenuCache[slot.index] = hash to f
+                    f
+                }
+            if (fp.isNotEmpty()) leftovers.add(slot.index to fp)
+        }
+        if (leftovers.isEmpty()) return
+        // Records physically somewhere else - carried or placed - are not owed a
+        // box in this container.
+        val owed = trackedShulkers.values
+            .filter { it.happy && it.uuid !in claimed && it.state != "inv" && it.state != "block" && it.contentHash.isNotEmpty() }
+            .groupingBy { it.contentHash }
+            .eachCount()
+            .toMutableMap()
+        for ((index, fp) in leftovers) {
+            val left = owed[fp] ?: 0
+            if (left <= 0) continue
+            owed[fp] = left - 1
+            markedMenuSlots.add(index)
         }
     }
 
     // Slot of the open container, resolved on the last tick.
     fun isMenuSlotMarked(slotIndex: Int): Boolean = slotIndex in markedMenuSlots
-
-    // Stamp first, fingerprint second. The fingerprint is what survives a resync,
-    // which is the whole point of not asking the stamp at frame time.
-    private fun resolveMarked(stack: ItemStack): Boolean {
-        if (stack.isEmpty || !isTrackableShulker(stack)) return false
-        getItemUUID(stack)?.let { uuid ->
-            trackedShulkers[uuid]?.let { return it.happy }
-        }
-        val fp = fingerprintFromItem(stack) ?: return false
-        if (fp.isEmpty()) return false
-        // Every empty unnamed box of a colour shares one hash - marking on that
-        // would light up boxes that were never marked.
-        if (fp == genericEmptyHash(BuiltInRegistries.ITEM.getKey(stack.item).toString())) return false
-
-        // Content, not identity - so with several identical boxes this can show the
-        // marker on a twin. Deliberately lenient: every box carries a stamp, so this
-        // path is only reached in the window after a resync has wiped one, and being
-        // briefly generous there beats a marker that blinks out. Trying to be strict
-        // about it (slot-only) was tried and reverted on 2026-09-15; see ticket 011.
-        return trackedShulkers.values.any { it.happy && it.contentHash == fp }
-    }
 
     // Player-inventory index (hotbar 0..8, main 9..35, offhand 40), resolved on
     // the last tick. Never the stamp, so a resync cannot blank it.

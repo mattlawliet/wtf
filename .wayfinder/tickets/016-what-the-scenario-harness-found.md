@@ -50,6 +50,22 @@ record kept `type = minecraft:shulker_box`, so the grid drew the old colour and 
 in the scan's fallbacks would refuse the real box after the next stamp loss. `adoptRename` now
 follows a change of item type as well as of name.
 
+## 4. Twins in a chest (reported from the dev client, 2026-09-24)
+
+Two unnamed pink boxes with the same contents in a chest; mark one and **both** showed the
+icon. Three separate faults, all reproduced by the scenario "twins in a chest" before fixing:
+
+- **Chest markers were decided per stack by content.** Any marked record with the same
+  fingerprint lit every look-alike. Now the same counting rule the inventory already used: a
+  slot the chest ledger or a stamp can identify answers for itself, once per identity; the rest
+  get one marker per marked record still owed.
+- **The click ledger's content fallback handed out the marked identity.** The unmarked twin had
+  no record, so `fingerprintOwner` found exactly one owner - the marked box - and picking the
+  twin up carried that identity away while the duplicate eviction stripped the real box. The
+  fallback now refuses an identity whose box is visibly elsewhere in the open menu.
+- **Chest seeding went slot by slot.** An earlier slot's content match claimed the record the
+  persisted ledger had pinned to a later slot. Pinned slots are seeded first.
+
 ## Settle
 
 Each has a scenario that failed before its fix and passes after: "two clicks inside one round

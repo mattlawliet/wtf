@@ -42,6 +42,7 @@ class WtfScenarios : FabricClientGameTest {
                 massMoveIdenticalBoxes(h)
                 hopperCarriesABox(h)
                 resyncWithChestOpen(h)
+                twinsInAChest(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -301,6 +302,56 @@ class WtfScenarios : FabricClientGameTest {
             val sync = h.named("Sync")
             h.check(sync.size == 1 && sync[0].happy, "Sync after relog: $sync")
         }
+    }
+
+    // Reported 2026-09-24 in the dev client: two unnamed pink boxes with the same
+    // contents in a chest, mark one, and both show the marker. Moving the
+    // unmarked twin then carried the MARKED identity with it.
+    private fun twinsInAChest(h: Harness) = h.scenario("twins in a chest: mark one, move the other, reopen") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        val fill = h.uniqueFill()
+        val twin = h.box(null, fill, color = "pink_shulker_box")
+        h.cmd("item replace block ${a.x} ${a.y} ${a.z} container.11 with $twin")
+        h.cmd("item replace block ${a.x} ${a.y} ${a.z} container.12 with $twin")
+        h.openAt(a)
+        val s11 = h.menuSlotOfContainer(11)
+        val s12 = h.menuSlotOfContainer(12)
+        h.hover(s12)
+        h.pressToggle()
+        h.ctx.waitTicks(10)
+        val afterMark = h.markedMenuSlots()
+        h.note("marked slots after marking container 12: $afterMark")
+        h.check(afterMark == setOf(s12), "marking one twin lit $afterMark, expected only $s12")
+
+        h.carry(s11, h.menuSlotOfContainer(20))
+        h.ctx.waitTicks(10)
+        val afterMove = h.markedMenuSlots()
+        h.note("marked slots after moving the unmarked twin to 20: $afterMove")
+        h.check(afterMove == setOf(s12), "after moving the unmarked twin, markers on $afterMove, expected only $s12")
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+
+        h.openAt(a)
+        h.ctx.waitTicks(10)
+        val reopened = h.markedMenuSlots()
+        h.note("marked slots after reopening: $reopened")
+        h.check(reopened == setOf(s12), "after reopening, markers on $reopened, expected only $s12")
+        // His log's layout at the reopen: the unmarked twin in an EARLIER slot
+        // than the marked one, which the per-slot seeding order used to hand
+        // the marked record.
+        h.carry(h.menuSlotOfContainer(20), s11)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        h.openAt(a)
+        h.ctx.waitTicks(10)
+        val earlier = h.markedMenuSlots()
+        h.note("marked slots after reopening with the twin back in 11: $earlier")
+        h.check(earlier == setOf(s12), "twin in the earlier slot: markers on $earlier, expected only $s12")
+        h.closeScreen()
+        val marked = h.records().filter { it.happy && it.type == "minecraft:pink_shulker_box" && it.coords == "${a.x},${a.y},${a.z}" }
+        h.note("marked pink records here: " + marked.joinToString { "${it.uuid.take(8)}#${it.slotIndex}" })
+        h.check(marked.size == 1, "expected one marked record in the chest, have ${marked.size}")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in

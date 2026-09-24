@@ -212,6 +212,18 @@ class Harness(val ctx: ClientGameTestContext) {
         }
     }
 
+    // Menu slot indices the mod will draw a marker on this frame.
+    fun markedMenuSlots(): Set<Int> = ctx.computeOnClient<Set<Int>, RuntimeException> { _ ->
+        val f = Class.forName("dev.matt.wtf.client.WTFClient").getDeclaredField("markedMenuSlots")
+        f.isAccessible = true
+        (f.get(null) as Set<*>).map { it as Int }.toSet()
+    }
+
+    fun pressToggle() {
+        ctx.getInput().pressKey(toggleKey)
+        ctx.waitTicks(5)
+    }
+
     fun named(name: String) = records().filter { it.name == name }
 
     fun one(name: String): Rec {
