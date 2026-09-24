@@ -884,8 +884,21 @@ object WTFClient : ClientModInitializer {
     // carried the uuid across the anvil (input slot out, result slot in, one
     // source and one destination); this refreshes what the rename changed, so
     // the record keeps working when the server next strips the stamp.
+    //
+    // A crafting table dyeing the box is the same shape - the grid eats it and
+    // the result is a new stack of a different ITEM - and the record kept the
+    // old type for good, so the grid drew the wrong colour and every type check
+    // in the scan's fallbacks refused the real box.
     private fun adoptRename(uuid: String, stack: ItemStack) {
         val entry = trackedShulkers[uuid] ?: return
+        val newType = BuiltInRegistries.ITEM.getKey(stack.item).toString()
+        if (isShulkerItem(stack) && newType != entry.type) {
+            log("recolour: ${entry.type} -> $newType ${entry.name} (${uuid.take(8)})")
+            entry.type = newType
+            fingerprintFromItem(stack)?.takeIf { it.isNotEmpty() }?.let { entry.contentHash = it }
+            entry.last_update_time = System.currentTimeMillis().toString()
+            save()
+        }
         val newName = stack.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
         if (newName == entry.name) return
         // Without this the first menu move of any unnamed box read as a rename:
@@ -3067,6 +3080,25 @@ object WTFClient : ClientModInitializer {
             val remembered = trackedShulkers.values.firstOrNull {
                 it.state == "inv" && it.coords == ss.second && it.uuid !in foundUUIDs
             } ?: continue
+            // Authoritative about WHICH of several look-alikes this is - not
+            // about whether a completely different box has taken the slot. A box
+            // that leaves by a path no click sees (a plugin, /clear, a kit) keeps
+            // its "inv" record through cleanup's one-second grace, and a new box
+            // landing in that slot inside it was handed the old identity whole:
+            // uuid, mark, and its contentHash rewritten to the newcomer's. Seen in
+            // WtfScenarios, where the next scenario's fresh box came up marked.
+            // Stamps are useless here - resync wipes them - but type, name and
+            // contents are what the server sends, so they survive it.
+            val stackType = BuiltInRegistries.ITEM.getKey(ss.first.item).toString()
+            val stackName = ss.first.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
+            val plausible = stackType == remembered.type && (
+                remembered.contentHash.isEmpty() || remembered.contentHash == ss.third ||
+                    stackName == remembered.name || (isUnnamed(stackName) && isUnnamed(remembered.name))
+                )
+            if (!plausible) {
+                log("scan: position memory ${ss.second} -> ${remembered.uuid.take(8)} refused, a different box is there now ($stackName)")
+                continue
+            }
             val had = getItemUUID(ss.first)
             if (had != remembered.uuid) {
                 injectItemUUID(ss.first, remembered.uuid)
@@ -4072,6 +4104,20 @@ object WTFClient : ClientModInitializer {
     // a result slot that recomputes under a text field.
     private fun isWorkbenchMenu(menu: net.minecraft.world.inventory.AbstractContainerMenu): Boolean =
         menu is net.minecraft.world.inventory.ItemCombinerMenu
+
+    // The stack as the SERVER holds it: our stamp is client-only. A click packet
+    // carries a hash of every slot the client predicts it changed, and of the
+    // cursor; hashed with the stamp, none of them ever matched, so the server
+    // "corrected" every one - that is the stamp wipe on every click round-trip,
+    // and it was ours. Worse, a correction that lands after the NEXT click has
+    // been predicted overwrites it: two clicks inside one round trip (itemscroller,
+    // or anyone clicking fast on a laggy server) left a ghost box on the cursor.
+    // Hashing without the stamp makes the prediction agree with the server, so
+    // it has nothing to correct.
+    fun withoutStamp(stack: ItemStack): ItemStack {
+        if (getItemUUID(stack) == null) return stack
+        return stack.copy().also { stripItemUUID(it) }
+    }
 
     private fun injectItemUUID(stack: ItemStack, uuid: String) {
         val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY

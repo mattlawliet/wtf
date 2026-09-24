@@ -26,6 +26,7 @@ data class Rec(
     val from: String,
     val slotIndex: Int,
     val firstSeen: Long,
+    val type: String,
 )
 
 class ScenarioFailed(msg: String) : AssertionError(msg)
@@ -143,6 +144,42 @@ class Harness(val ctx: ClientGameTestContext) {
         ctx.waitTicks(10)
     }
 
+    // PICKUP clicks: take whatever is in `from`, drop it in `to` - two slots of
+    // the open menu, the way a person drags with the mouse.
+    fun carry(from: Int, to: Int) {
+        ctx.runOnClient<RuntimeException> { mc ->
+            val p = mc.player!!
+            mc.gameMode!!.handleContainerInput(p.containerMenu.containerId, from, 0, ContainerInput.PICKUP, p)
+            mc.gameMode!!.handleContainerInput(p.containerMenu.containerId, to, 0, ContainerInput.PICKUP, p)
+        }
+        ctx.waitTicks(5)
+    }
+
+    // What the open menu holds, for notes: "cursor=… s0=… s1=…" over `slots`.
+    fun menuDump(slots: List<Int>): String = ctx.computeOnClient<String, RuntimeException> { mc ->
+        val m = mc.player!!.containerMenu
+        fun d(st: ItemStack) = if (st.isEmpty) "-" else "${net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(st.item).path}x${st.count}"
+        "cursor=${d(m.carried)} " + slots.joinToString(" ") { "s$it=${d(m.slots[it].item)}" }
+    }
+
+    fun itemIdAt(invIndex: Int): String? = ctx.computeOnClient<String?, RuntimeException> { mc ->
+        val s = mc.player!!.inventory.getItem(invIndex)
+        if (s.isEmpty) null else net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.item).toString()
+    }
+
+    // Park the mouse over a menu slot of the open screen, in window pixels.
+    fun hover(menuSlot: Int) {
+        val (x, y) = ctx.computeOnClient<Pair<Double, Double>, RuntimeException> { mc ->
+            val screen = mc.gui.screen() as AbstractContainerScreen<*>
+            fun field(n: String) = AbstractContainerScreen::class.java.getDeclaredField(n).apply { isAccessible = true }.getInt(screen)
+            val slot = mc.player!!.containerMenu.slots[menuSlot]
+            val scale = mc.window.guiScale.toDouble()
+            ((field("leftPos") + slot.x + 8) * scale) to ((field("topPos") + slot.y + 8) * scale)
+        }
+        ctx.getInput().setCursorPos(x, y)
+        ctx.waitTicks(5)
+    }
+
     fun stampAt(invIndex: Int): String? = ctx.computeOnClient<String?, RuntimeException> { mc ->
         stampOf(mc.player!!.inventory.getItem(invIndex))
     }
@@ -170,6 +207,7 @@ class Harness(val ctx: ClientGameTestContext) {
                 g("getUuid") as String, g("getState") as String, g("getCoords") as String,
                 g("getName") as String, g("getHappy") as Boolean, g("getContentHash") as String,
                 g("getFrom") as String, g("getSlotIndex") as Int, g("getFirstSeen") as Long,
+                g("getType") as String,
             )
         }
     }
@@ -208,7 +246,16 @@ class Harness(val ctx: ClientGameTestContext) {
         report.append("    · ").append(msg).append('\n')
     }
 
+    // WTF_SCENARIOS=<regex> runs only the scenarios whose names match.
+    private val only = System.getenv("WTF_SCENARIOS")?.let(::Regex)
+    val ran = mutableSetOf<String>()
+
+    // The log as it stood just before a relog wiped it; set by the relog step.
+    var beforeRelog: List<String> = emptyList()
+
     fun scenario(name: String, body: () -> Unit) {
+        if (only != null && !only.containsMatchIn(name)) return
+        ran.add(name)
         val from = logLines().size
         soft = mutableListOf()
         report.append("\n## ").append(name).append('\n')
@@ -222,7 +269,11 @@ class Harness(val ctx: ClientGameTestContext) {
         } catch (t: Throwable) {
             crash = t
         }
-        val lines = logLines().drop(from)
+        // The mod starts a fresh debug.log on every join, so after a relog the
+        // file is shorter than where this scenario began: keep all of it.
+        val all = logLines()
+        val lines = if (all.size >= from) all.drop(from) else beforeRelog.drop(from) + listOf("--- relog ---") + all
+        beforeRelog = emptyList()
         val excerpt = lines.filter {
             it.contains("transition:") || it.contains("click:") || it.contains("OVERRODE") ||
                 it.contains("new shulker discovered") || it.contains("hash-matched") ||

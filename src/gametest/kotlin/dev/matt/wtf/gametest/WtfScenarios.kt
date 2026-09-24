@@ -22,15 +22,33 @@ class WtfScenarios : FabricClientGameTest {
         ctx.worldBuilder().createServer(props).use { server ->
             h.server = server
             var conn = server.connect()
-            try {
+            // The mod holds off for 100 ticks after a join.
+            fun joined() {
                 conn.clientLevel.waitForChunksRender()
-                // The mod holds off for 100 ticks after a join.
                 ctx.waitTicks(120)
-
+            }
+            val relog = {
+                h.beforeRelog = h.logLines()
+                conn.close()
+                conn = server.connect()
+                joined()
+            }
+            try {
+                joined()
                 baseline(h)
                 swapTwoMarkedBoxes(h)
                 swapWithPlacedTwin(h)
+                guiSwapStillFollowed(h)
                 massMoveIdenticalBoxes(h)
+                hopperCarriesABox(h)
+                resyncWithChestOpen(h)
+                slotTakenByADifferentBox(h)
+                fastClicksLeaveNoGhost(h)
+                dyeAMarkedBox(h)
+                bulkMove(h)
+                handRestock(h)
+                tooltipHover(h)
+                enderAcrossRelog(h, relog)
             } finally {
                 conn.close()
             }
@@ -163,6 +181,312 @@ class WtfScenarios : FabricClientGameTest {
         val stamps = (0..35).mapNotNull { h.stampAt(it) }.toSet()
         h.check(out.all { it.uuid in stamps }, "a record's uuid is on no stack: $out vs ${stamps.map { it.take(8) }}")
         h.check(before.map { it.uuid }.toSet() == out.map { it.uuid }.toSet(), "identities changed: before $before after $out")
+    }
+
+    // Regression for the 015 fix: F over a slot INSIDE a screen is a menu
+    // click, never the packet, and must still be followed by the ledger.
+    private fun guiSwapStillFollowed(h: Harness) = h.scenario("015 regression: F inside the inventory screen") {
+        h.area()
+        h.put("hotbar.1", h.box("Gui", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(1)
+        h.ctx.getInput().pressKey { it.keyInventory }
+        h.ctx.waitTicks(10)
+        h.ctx.runOnClient<RuntimeException> { mc ->
+            val p = mc.player!!
+            val slot = p.containerMenu.slots.first { it.container === p.inventory && it.containerSlot == 1 }.index
+            mc.gameMode!!.handleContainerInput(p.containerMenu.containerId, slot, OFFHAND, net.minecraft.world.inventory.ContainerInput.SWAP, p)
+        }
+        h.ctx.waitTicks(10)
+        h.closeScreen()
+        h.ctx.waitTicks(60)
+        val r = h.one("Gui")
+        h.check(r.coords == "offhand", "Gui record says ${r.coords}, box is in the offhand")
+        h.check(h.stampAt(OFFHAND) == r.uuid, "offhand stamp ${h.stampAt(OFFHAND)?.take(8)} != ${r.uuid.take(8)}")
+    }
+
+    // Ticket 003, path 2: a hopper moves a marked box from one chest to another
+    // while nobody is looking. Opening the destination must find the SAME
+    // record, not mint a second one for the same box.
+    private fun hopperCarriesABox(h: Harness) = h.scenario("003: hopper carries a box between chests") {
+        val a = h.area()
+        val chestA = a.above()
+        val chestB = a.south()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:hopper[facing=south]")
+        h.cmd("setblock ${a.x + 1} ${a.y} ${a.z} minecraft:redstone_block") // locked until we say
+        h.cmd("setblock ${chestA.x} ${chestA.y} ${chestA.z} minecraft:chest")
+        h.cmd("setblock ${chestB.x} ${chestB.y} ${chestB.z} minecraft:chest")
+        h.put("hotbar.0", h.box("Hop", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.openAt(chestA)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val inA = h.one("Hop")
+        h.check(inA.state == "ex-inv" && inA.coords == "${chestA.x},${chestA.y},${chestA.z}", "setup: Hop at ${inA.state}/${inA.coords}")
+
+        h.cmd("setblock ${a.x + 1} ${a.y} ${a.z} minecraft:air")
+        h.ctx.waitTicks(60)
+        h.openAt(chestB)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val all = h.named("Hop")
+        h.note("after hopper: " + all.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords}#${it.slotIndex} happy=${it.happy}" })
+        h.check(all.size == 1, "one box, ${all.size} records")
+        val r = all.firstOrNull { it.uuid == inA.uuid }
+        h.check(r != null && r.coords == "${chestB.x},${chestB.y},${chestB.z}", "the original record did not follow the box to chest B: $r")
+        h.check(r?.happy == true, "the mark was lost")
+    }
+
+    // Ticket 003, path 3: the server resends the whole open container - every
+    // client-only stamp in it and in the inventory gone at once.
+    private fun resyncWithChestOpen(h: Harness) = h.scenario("003: full resync while a chest is open") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.0", h.box("Sync", h.uniqueFill()))
+        h.put("hotbar.1", h.box("Stay", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.markInHand(1)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.server.runOnServer<RuntimeException> { s ->
+            s.playerList.getPlayerByName("Player0")!!.containerMenu.sendAllDataToRemote()
+        }
+        h.ctx.waitTicks(40)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        h.openAt(a)
+        h.closeScreen()
+        h.ctx.waitTicks(60)
+        val sync = h.named("Sync")
+        val stay = h.named("Stay")
+        h.note("Sync: $sync")
+        h.check(sync.size == 1, "one box, ${sync.size} Sync records")
+        h.check(sync.all { it.happy && it.state == "ex-inv" && it.coords == "${a.x},${a.y},${a.z}" }, "Sync not where it is: $sync")
+        h.check(stay.size == 1 && stay[0].coords == "hotbar:2", "Stay (never moved) says $stay")
+        h.check(stay.size == 1 && h.stampAt(1) == stay[0].uuid, "Stay's stamp was not put back: ${h.stampAt(1)}")
+    }
+
+    // Ticket 003, path 4: a marked box in the ender chest across a relog. The
+    // ender chest has no position, so the record's identity is slot + content.
+    private fun enderAcrossRelog(h: Harness, relog: () -> Unit) = h.scenario("003: ender chest box across a relog") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:ender_chest")
+        h.put("hotbar.0", h.box("Ender", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val before = h.one("Ender")
+        h.check(before.state == "enderchest" && before.happy, "setup: Ender at ${before.state} happy=${before.happy}")
+
+        relog()
+        h.check(h.named("Ender").size == 1, "after relog, before opening: ${h.named("Ender")}")
+        h.cmd("tp Player0 ${a.x - 2}.5 -60 ${a.z}.5 -90 30")
+        h.ctx.waitTicks(20)
+        h.openAt(a)
+        h.closeScreen()
+        h.ctx.waitTicks(60)
+        val after = h.named("Ender")
+        h.note("after relog + open: $after")
+        h.check(after.size == 1, "one box, ${after.size} records")
+        h.check(after.singleOrNull()?.uuid == before.uuid, "identity changed across the relog")
+        h.check(after.all { it.happy && it.state == "enderchest" }, "not a marked ender record: $after")
+        // Everything marked earlier in the run must have survived the relog too.
+        if (h.ran.any { it.contains("full resync") }) {
+            val sync = h.named("Sync")
+            h.check(sync.size == 1 && sync[0].happy, "Sync after relog: $sync")
+        }
+    }
+
+    // A marked box leaves by a path no click sees and a different box lands in
+    // the same slot within cleanup's one-second grace. Found by accident: the
+    // scenario after a marked one came up with its fresh box already marked.
+    private fun slotTakenByADifferentBox(h: Harness) = h.scenario("pass 0: a different box lands in a remembered slot") {
+        h.area()
+        h.put("hotbar.0", h.box("Leaver", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        val leaver = h.one("Leaver")
+        h.cmd("clear Player0")
+        h.put("hotbar.0", h.box("Arrival", h.uniqueFill()))
+        h.ctx.waitTicks(80)
+        val arrival = h.named("Arrival")
+        val leaverNow = h.named("Leaver")
+        h.note("Leaver: $leaverNow")
+        h.note("Arrival: $arrival")
+        h.check(leaverNow.size == 1 && leaverNow[0].uuid == leaver.uuid && leaverNow[0].state == "ex-inv",
+            "the leaver's record should be ex-inv, is $leaverNow")
+        h.check(arrival.size == 1 && arrival[0].uuid != leaver.uuid && !arrival[0].happy,
+            "the arrival took the leaver's identity or mark: $arrival")
+        h.check(h.stampAt(0) != leaver.uuid, "the arrival wears the leaver's stamp")
+    }
+
+    // Two clicks inside one round trip - pick up, put down - which is what
+    // itemscroller does, and what anyone clicking fast on a laggy server does.
+    // A stack the mod never stamps is the control.
+    private fun fastClicksLeaveNoGhost(h: Harness) = h.scenario("stamp: two clicks inside one round trip leave no ghost") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.0", "minecraft:stone 5")
+        h.put("hotbar.1", h.box("Fast", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(1)
+        h.openAt(a)
+        val watch = listOf(0, 1, h.menuSlotOfInventory(0), h.menuSlotOfInventory(1))
+        h.carry(h.menuSlotOfInventory(0), 0)
+        h.ctx.waitTicks(10)
+        h.note("stone: " + h.menuDump(watch))
+        h.check(h.menuDump(listOf()).startsWith("cursor=- "), "stone left a ghost on the cursor: ${h.menuDump(watch)}")
+        h.carry(h.menuSlotOfInventory(1), 1)
+        h.ctx.waitTicks(10)
+        h.note("box:   " + h.menuDump(watch))
+        h.check(h.menuDump(listOf()).startsWith("cursor=- "), "the box left a ghost on the cursor: ${h.menuDump(watch)}")
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val r = h.one("Fast")
+        h.check(r.state == "ex-inv" && r.slotIndex == 1, "Fast record: ${r.state}/${r.coords}#${r.slotIndex}")
+    }
+
+    // Recolouring a box in a crafting table: the grid eats the box and the
+    // server builds a new one, of a different item type. Same contents, same
+    // name, same physical box as far as the player is concerned.
+    private fun dyeAMarkedBox(h: Harness) = h.scenario("009: dye a marked box in a crafting table") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:crafting_table")
+        h.put("hotbar.0", h.box("Dye", h.uniqueFill()))
+        h.put("hotbar.5", "minecraft:blue_dye")
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        val before = h.one("Dye")
+        h.openAt(a)
+        val watch = listOf(0, 1, 2, h.menuSlotOfInventory(0), h.menuSlotOfInventory(5))
+        h.carry(h.menuSlotOfInventory(0), 1)
+        h.note("after box into grid: " + h.menuDump(watch))
+        h.carry(h.menuSlotOfInventory(5), 2)
+        h.ctx.waitTicks(10)
+        h.note("after dye into grid: " + h.menuDump(watch))
+        h.quickMoveAll(listOf(0))
+        h.note("after taking the result: " + h.menuDump(watch))
+        h.closeScreen()
+        h.ctx.waitTicks(80)
+        val after = h.named("Dye")
+        h.note("before: ${before.uuid.take(8)} ${before.type}; after: " + after.joinToString { "${it.uuid.take(8)}=${it.type} ${it.state}/${it.coords} happy=${it.happy}" })
+        val bluePresent = (0..35).any { h.itemNameAt(it) == "Dye" && h.itemIdAt(it) == "minecraft:blue_shulker_box" }
+        h.check(bluePresent, "the crafted box is not in the inventory - the scenario did not run")
+        h.check(after.size == 1, "one box, ${after.size} records")
+        h.check(after.any { it.uuid == before.uuid && it.happy && it.state == "inv" && it.type == "minecraft:blue_shulker_box" },
+            "the marked record did not follow the box through the dye")
+    }
+
+    // Ticket 009's volume question, and 010's counting rule at full size: 27
+    // identical boxes through a chest and back, each direction in ONE tick, as
+    // itemscroller's move-everything does it. Two menu snapshots per click.
+    private fun bulkMove(h: Harness) = h.scenario("009/010: 27 identical boxes, one tick each way") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        val fill = h.uniqueFill()
+        for (i in 0 until 27) h.put("inventory.$i", h.box("Bulk", fill))
+        h.ctx.waitTicks(80)
+        val before = h.named("Bulk")
+        h.check(before.size == 27, "setup: ${before.size} records for 27 boxes")
+        h.openAt(a)
+        val slots = (9 until 36).map { h.menuSlotOfInventory(it) }
+        val ms = h.ctx.computeOnClient<Double, RuntimeException> { mc ->
+            val p = mc.player!!
+            val t = System.nanoTime()
+            for (s in slots) mc.gameMode!!.handleContainerInput(p.containerMenu.containerId, s, 0, net.minecraft.world.inventory.ContainerInput.QUICK_MOVE, p)
+            (System.nanoTime() - t) / 1e6
+        }
+        h.note("27 shift-clicks in one tick: %.1f ms total, %.2f ms per click".format(ms, ms / 27))
+        h.ctx.waitTicks(10)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val inChest = h.named("Bulk")
+        h.check(inChest.size == 27 && inChest.all { it.state == "ex-inv" }, "in chest: ${inChest.groupingBy { it.state }.eachCount()} of ${inChest.size}")
+        h.check(inChest.map { it.slotIndex }.toSet().size == 27, "chest slots not distinct: ${inChest.map { it.slotIndex }.sorted()}")
+        h.openAt(a)
+        h.quickMoveAll((0 until 27).map { h.menuSlotOfContainer(it) })
+        h.closeScreen()
+        h.ctx.waitTicks(80)
+        val out = h.named("Bulk")
+        h.check(out.size == 27, "27 boxes, ${out.size} records")
+        h.check(out.all { it.state == "inv" }, "not all back: ${out.groupingBy { it.state }.eachCount()}")
+        h.check(out.map { it.coords }.toSet().size == 27, "records share slots")
+        h.check(out.map { it.uuid }.toSet() == before.map { it.uuid }.toSet(), "identities were minted or lost")
+    }
+
+    // tweakeroo's hand restock (he has it OFF, so this is a courtesy check):
+    // place the last box in hand and tweakeroo swaps an identical twin in from
+    // the inventory with a menu click, no screen open.
+    private fun handRestock(h: Harness) = h.scenario("009: tweakeroo hand restock after placing a box") {
+        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("tweakeroo")) {
+            h.note("tweakeroo not loaded - skipped")
+            return@scenario
+        }
+        h.ctx.runOnClient<RuntimeException> { _ ->
+            val toggle = Class.forName("fi.dy.masa.tweakeroo.config.FeatureToggle").getField("TWEAK_HAND_RESTOCK").get(null)
+            toggle.javaClass.getMethod("setBooleanValue", Boolean::class.javaPrimitiveType).invoke(toggle, true)
+        }
+        val a = h.area()
+        val fill = h.uniqueFill()
+        h.put("hotbar.0", h.box("Stock", fill))
+        h.put("hotbar.1", h.box("Stock", fill))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.markInHand(1)
+        // Park the second twin in the main inventory through the GUI, so the
+        // records know where it is before the gesture under test.
+        h.ctx.getInput().pressKey { it.keyInventory }
+        h.ctx.waitTicks(10)
+        h.ctx.runOnClient<RuntimeException> { mc ->
+            val p = mc.player!!
+            val inv9 = p.containerMenu.slots.first { it.container === p.inventory && it.containerSlot == 9 }.index
+            mc.gameMode!!.handleContainerInput(p.containerMenu.containerId, inv9, 1, net.minecraft.world.inventory.ContainerInput.SWAP, p)
+        }
+        h.ctx.waitTicks(10)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val setup = h.named("Stock").associate { it.coords to it.uuid }
+        h.check(setup.keys == setOf("hotbar:1", "inv:1"), "setup: $setup")
+        val placedUUID = setup["hotbar:1"]
+        val restockUUID = setup["inv:1"]
+
+        h.placeFromHotbar(0, a.below())
+        h.ctx.waitTicks(80)
+        val after = h.named("Stock")
+        h.note("after place+restock: " + after.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords}" })
+        if (h.itemNameAt(0) != "Stock") {
+            // Its restock runs from its own hooks around a right-click use, and
+            // the harness's key press does not reach them. He has the tweak off.
+            h.note("UNTESTED: tweakeroo did not restock the hand in the harness")
+            return@scenario
+        }
+        h.check(after.size == 2, "two boxes, ${after.size} records")
+        h.check(after.any { it.uuid == placedUUID && it.state == "block" }, "the placed box's record is not the placed one")
+        h.check(after.any { it.uuid == restockUUID && it.state == "inv" && it.coords == "hotbar:1" }, "the restocked twin's record did not follow it into the hand")
+        h.check(after.all { it.happy }, "a mark was lost")
+    }
+
+    // Hover a marked box in the inventory screen with every tooltip mod loaded
+    // (peek draws its own shulker preview). A crash or mixin clash fails here.
+    private fun tooltipHover(h: Harness) = h.scenario("009: hover a marked box with tooltip mods loaded") {
+        h.area()
+        h.put("hotbar.0", h.box("Peek", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.ctx.getInput().pressKey { it.keyInventory }
+        h.ctx.waitTicks(10)
+        h.hover(h.menuSlotOfInventory(0))
+        h.ctx.waitTicks(20)
+        val shot = h.ctx.takeScreenshot("hover-marked-box")
+        h.note("screenshot: ${shot.fileName}")
+        h.closeScreen()
+        h.check(h.one("Peek").happy, "mark lost while hovering")
     }
 
     @Suppress("unused")
