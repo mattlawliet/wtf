@@ -48,6 +48,7 @@ class WtfScenarios : FabricClientGameTest {
                 resyncWithChestOpen(h)
                 twinsInAChest(h)
                 hopperTwinToAFullerChest(h)
+                markedInHandTwinInChest(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -437,6 +438,49 @@ class WtfScenarios : FabricClientGameTest {
             "the unmarked twin's record moved: $after")
         val log = h.logLines()
         h.check(log.any { it.contains("[LK]") && it.contains("inv") }, "no retrieved line (LK -> inv) in the log")
+    }
+
+    // Reported 2026-09-24: a marked box in the hotbar, its identical unmarked twin
+    // in a chest. Opening the chest resends the inventory without stamps, the
+    // twin was seeded with the MARKED identity, and the two then fought over it
+    // every scan - while itemscroller's alt-move grouped them or not depending
+    // on which instant you clicked.
+    private fun markedInHandTwinInChest(h: Harness) = h.scenario("marked in hand, twin in chest: open keeps them apart") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        val fill = h.uniqueFill()
+        val twin = h.box(null, fill, color = "pink_shulker_box")
+        h.cmd("item replace block ${a.x} ${a.y} ${a.z} container.5 with $twin")
+        h.put("hotbar.0", twin)
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        val marked = h.records().single { it.happy && it.state == "inv" && it.coords == "hotbar:1" }
+        // First open gives the twin a record of its own.
+        h.openAt(a)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val beforeLines = h.logLines().size
+
+        h.openAtNow(a)
+        val s5 = h.menuSlotOfContainer(5)
+        val hotbarStamp = h.stampAt(0)
+        val twinStamp = h.menuStamp(s5)
+        val same = h.sameStack(0, s5)
+        h.note("one tick after opening: hotbar stamp ${hotbarStamp?.take(8)}, twin stamp ${twinStamp?.take(8)}, same stack=$same")
+        h.check(hotbarStamp == marked.uuid, "the marked box is bare one tick after the chest opened")
+        h.check(twinStamp != marked.uuid, "the twin in the chest wears the marked identity")
+        h.check(!same, "the marked box and its twin are the same stack to itemscroller")
+        h.ctx.waitTicks(100)
+        h.check(h.stampAt(0) == marked.uuid, "the marked box lost its stamp while the chest was open")
+        h.check(s5 !in h.markedMenuSlots(), "the twin shows the marker")
+        val fights = h.logLines().drop(beforeLines).count { it.contains("duplicate stamp stripped") }
+        h.check(fights == 0, "$fights duplicate-stamp strips while the chest was open")
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val mine = h.records().filter { it.hash == marked.hash }
+        h.note("records: " + mine.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords} happy=${it.happy}" })
+        h.check(mine.count { it.happy } == 1 && mine.single { it.happy }.uuid == marked.uuid && mine.single { it.happy }.state == "inv",
+            "the mark moved: $mine")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in

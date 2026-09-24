@@ -86,6 +86,27 @@ fuller chest". Three faults:
   chest that way. Counts are in the fingerprint now; save v18 re-fingerprints every saved
   record from its cached contents (tested by rewriting a save as v17 with a stale hash).
 
+## 6. Marked in hand, twin in a chest, and itemscroller's alt-move (dev client, 2026-09-24)
+
+Alt-moving an unmarked box between a chest and the inventory sometimes carried its marked twin
+along and sometimes did not. itemscroller groups stacks with `isSameItemSameComponents`, and
+the stamp is a component - so two twins are "the same" exactly when neither wears a stamp.
+
+- **Opening a chest resends the inventory without stamps**, and the scan that puts them back
+  was throttled up to two seconds. Every container packet now schedules the scan for the end
+  of the same tick; packets are handled before the tick and clicks after the frame, so the
+  stamps are back before the next click.
+- **In that window the chest's seeding gave the unmarked twin the marked identity**, because
+  the marked box's stamp was gone and the stamp was the only thing excluding it. After that
+  the scan and the duplicate eviction stripped each other's stamp every scan - 97 strips in
+  five seconds in the scenario, ~40 in his log. Records in the inventory are now off-limits
+  to chest seeding.
+
+Scenario "marked in hand, twin in chest": failed on all four checks before, passes after.
+(Stamp repairs across the suite rose again, 9 -> 41, because they now happen immediately after
+every container packet instead of whenever the throttled scan came round. Duplicate-stamp
+strips across the suite: 0.)
+
 ## Settle
 
 Each has a scenario that failed before its fix and passes after: "two clicks inside one round

@@ -106,6 +106,26 @@ class Harness(val ctx: ClientGameTestContext) {
         ctx.waitTicks(10)
     }
 
+    // Open and return as soon as the screen exists - for checks that care what
+    // the first tick after the server's container packet looks like.
+    fun openAtNow(pos: BlockPos) {
+        ctx.getInput().lookAt(pos)
+        ctx.waitTicks(2)
+        ctx.getInput().pressKey { it.keyUse }
+        ctx.waitFor({ it.gui.screen() is AbstractContainerScreen<*> }, 100)
+        ctx.waitTicks(1)
+    }
+
+    // What itemscroller's move-matching asks: are these two the same stack?
+    fun sameStack(invIndex: Int, menuSlot: Int): Boolean = ctx.computeOnClient<Boolean, RuntimeException> { mc ->
+        val p = mc.player!!
+        ItemStack.isSameItemSameComponents(p.inventory.getItem(invIndex), p.containerMenu.slots[menuSlot].item)
+    }
+
+    fun menuStamp(menuSlot: Int): String? = ctx.computeOnClient<String?, RuntimeException> { mc ->
+        stampOf(mc.player!!.containerMenu.slots[menuSlot].item)
+    }
+
     fun placeFromHotbar(hotbar: Int, onGround: BlockPos) {
         select(hotbar)
         ctx.getInput().lookAt(onGround)

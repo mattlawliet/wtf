@@ -517,6 +517,16 @@ object WTFClient : ClientModInitializer {
     fun repairSlotUUIDs() {
         if (!onMainThread()) return
         val player = Minecraft.getInstance().player ?: return
+        // A container packet is the server's copy of the stack - no stamp. Opening
+        // any chest resends the whole inventory, so every box the player carries
+        // came back bare, and stayed bare until the throttled scan got round to it
+        // up to two seconds later. In that window two look-alike boxes, one marked,
+        // are identical stacks to anything that compares components - itemscroller's
+        // alt-move took both, or one, depending on when you clicked (reported
+        // 2026-09-24). Scan at the end of this tick instead: packets are handled
+        // before the tick and clicks after the frame, so the stamps are back first.
+        scanQueued = true
+        throttleTicks = 0
         val menu = player.containerMenu
         if (menu.containerId != ledgerMenuId) return
         if (isWorkbenchMenu(menu)) return
@@ -1108,7 +1118,15 @@ object WTFClient : ClientModInitializer {
             menu.slots.filter { it.container == player.inventory }
                 .mapNotNull { getItemUUID(it.item) }.toSet()
         } else emptySet()
-        val claimed = (slotLedger.values + invStampedUUIDs).toMutableSet()
+        // Records the mod has in the player's inventory are off-limits too, stamp
+        // or not. Opening the chest resent the inventory without stamps, so the
+        // stamp check above missed a marked box in the hotbar, and an identical
+        // unmarked twin in the chest was seeded with the marked box's identity -
+        // after which the scan and the duplicate eviction took turns stripping
+        // each other's stamp every scan (reported 2026-09-24). Nothing has been
+        // clicked in this menu yet, so "inv" really means "in the inventory".
+        val inInventory = trackedShulkers.values.filter { it.state == "inv" }.map { it.uuid }
+        val claimed = (slotLedger.values + invStampedUUIDs + inInventory).toMutableSet()
         // Slots the persisted ledger names go first. Per-slot order let an
         // earlier slot's content-hash match claim a record the ledger had
         // pinned to a LATER slot - with identical twins, the unmarked one took
