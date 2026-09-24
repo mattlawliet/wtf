@@ -107,6 +107,15 @@ Scenario "marked in hand, twin in chest": failed on all four checks before, pass
 every container packet instead of whenever the throttled scan came round. Duplicate-stamp
 strips across the suite: 0.)
 
+## 7. Marked box in, untracked twin out (same session)
+
+The other direction of 6: the marked box clicked into the chest keeps its "inv" record until the
+chest closes, and an identical twin with no record taken out of it was matched by content to
+that record - though the click ledger knew the real box sat in the chest. 107 duplicate-stamp
+strips in the scenario, 25 in his log; the mark ended on the twin. The scan's content matches
+(transit, hash, name, recovery) now skip identities the ledger holds in the open container.
+Scenario "marked box in, untracked twin out". Suite-wide duplicate-stamp strips: 0.
+
 ## Settle
 
 Each has a scenario that failed before its fix and passes after: "two clicks inside one round

@@ -3106,6 +3106,17 @@ object WTFClient : ClientModInitializer {
         val foundUUIDs = mutableSetOf<String>()
         var changed = false
 
+        // Boxes the click ledger has placed in the open container's own slots.
+        // A box clicked into a chest keeps its "inv" record until the chest
+        // closes, so every content match below would still offer it for an
+        // unidentified look-alike in the inventory - an untracked twin taken out
+        // as the marked one went in was handed the marked identity, and the
+        // duplicate eviction then stripped one or the other every scan
+        // (reported 2026-09-24). The ledger knows better; nothing it holds is
+        // in the player's inventory.
+        val inOpenMenu: Set<String> =
+            if (player.containerMenu.containerId == ledgerMenuId) slotLedger.values.toSet() else emptySet()
+
         // Pass 0: position memory, authoritative. A server resync can hand
         // back a stamp that's stale, wrong, or duplicated onto more than one
         // stack (the literal NBT is never something the client can fix
@@ -3219,7 +3230,7 @@ object WTFClient : ClientModInitializer {
             val stackName = ss.first.get(DataComponents.CUSTOM_NAME)?.string ?: "???"
             val transitMatchUuid = transitOrder
                 .mapIndexedNotNull { index, candidateUuid ->
-                    if (candidateUuid in foundUUIDs) return@mapIndexedNotNull null
+                    if (candidateUuid in foundUUIDs || candidateUuid in inOpenMenu) return@mapIndexedNotNull null
                     val candidate = trackedShulkers[candidateUuid] ?: return@mapIndexedNotNull null
                     val ageMs = System.currentTimeMillis() - (candidate.last_update_time.toLongOrNull() ?: 0L)
                     if ((candidate.from != "entity_removed" && candidate.from != "vanish:pickup") || ageMs > 10_000) return@mapIndexedNotNull null
@@ -3272,7 +3283,7 @@ object WTFClient : ClientModInitializer {
             // not. Whether this exclusion should be relaxed too is still open.
             val match = if (hash == genericEmptyHash(stackType)) null else {
                 val hashCandidates = trackedShulkers.values.filter {
-                    it.uuid !in foundUUIDs && it.contentHash == hash && (it.state == "inv" || it.state == "item" || it.state == "enderchest" || it.state == "block")
+                    it.uuid !in foundUUIDs && it.uuid !in inOpenMenu && it.contentHash == hash && (it.state == "inv" || it.state == "item" || it.state == "enderchest" || it.state == "block")
                 }
                 // Prefer candidate last seen at this exact slot so same-hash boxes don't
                 // swap identity across scans. trackedShulkers is a HashMap - iteration
@@ -3305,7 +3316,7 @@ object WTFClient : ClientModInitializer {
                 // matching would stamp the same uuid onto every same-named box
                 // (icon appears on all). Ambiguous ones fall through to discovery.
                 val nameCandidates = trackedShulkers.values.filter {
-                    it.uuid !in foundUUIDs &&
+                    it.uuid !in foundUUIDs && it.uuid !in inOpenMenu &&
                         it.happy &&
                         (it.state == "inv" || it.state == "item" || it.state == "enderchest") &&
                         it.type == stackType &&
@@ -3358,7 +3369,7 @@ object WTFClient : ClientModInitializer {
                     val liveContents by lazy { serializeShulkerContents(ss.first) }
                     val stackName = ss.first.get(DataComponents.CUSTOM_NAME)?.string ?: "Shulker Box"
                     val recoveryCandidates = trackedShulkers.values.filter {
-                        it.uuid !in foundUUIDs &&
+                        it.uuid !in foundUUIDs && it.uuid !in inOpenMenu &&
                             (it.state == "ex-inv" || it.state == "enderchest") &&
                             (it.contentHash == hash ||
                                 ((it.name == stackName || (isUnnamed(it.name) && isUnnamed(stackName))) &&

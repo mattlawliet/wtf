@@ -49,6 +49,7 @@ class WtfScenarios : FabricClientGameTest {
                 twinsInAChest(h)
                 hopperTwinToAFullerChest(h)
                 markedInHandTwinInChest(h)
+                swapPlacesWithAnUntrackedTwin(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -481,6 +482,42 @@ class WtfScenarios : FabricClientGameTest {
         h.note("records: " + mine.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords} happy=${it.happy}" })
         h.check(mine.count { it.happy } == 1 && mine.single { it.happy }.uuid == marked.uuid && mine.single { it.happy }.state == "inv",
             "the mark moved: $mine")
+    }
+
+    // Same session, the other direction: the marked box goes INTO the chest and
+    // an identical twin the mod has no record of comes OUT. The marked record
+    // still reads "inv" until the chest closes, so the scan's content match gave
+    // the twin the marked identity - while the ledger knew the real box was in
+    // the chest - and the duplicate eviction fought it every scan.
+    private fun swapPlacesWithAnUntrackedTwin(h: Harness) = h.scenario("marked box in, untracked twin out") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        val fill = h.uniqueFill()
+        val twin = h.box(null, fill, color = "pink_shulker_box")
+        h.put("hotbar.8", twin)
+        h.ctx.waitTicks(60)
+        h.markInHand(8)
+        val marked = h.records().single { it.happy && it.hash.isNotEmpty() && it.state == "inv" && it.coords == "hotbar:9" }
+        // The twin arrives while the chest is closed: no record, no stamp.
+        h.cmd("item replace block ${a.x} ${a.y} ${a.z} container.19 with $twin")
+        h.openAt(a)
+        val before = h.logLines().size
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(8)))
+        h.quickMoveAll(listOf(h.menuSlotOfContainer(19)))
+        h.ctx.waitTicks(100)
+        val strips = h.logLines().drop(before).count { it.contains("duplicate stamp stripped") }
+        val out = (0..35).firstOrNull { h.itemIdAt(it) == "minecraft:pink_shulker_box" }
+        val outStamp = out?.let { h.stampAt(it) }
+        h.note("twin now at inv index $out wearing ${outStamp?.take(8)}; strips=$strips; markers=${h.markedMenuSlots()}")
+        h.check(outStamp != marked.uuid, "the twin that came out wears the marked identity")
+        h.check(strips == 0, "$strips duplicate-stamp strips")
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val mine = h.records().filter { it.hash == marked.hash }
+        h.note("records: " + mine.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords}#${it.slotIndex} happy=${it.happy}" })
+        val m = mine.single { it.uuid == marked.uuid }
+        h.check(m.happy && m.state == "ex-inv" && m.coords == "${a.x},${a.y},${a.z}", "the marked record is not in the chest: $m")
+        h.check(mine.count { it.happy } == 1, "marks: ${mine.count { it.happy }}")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in
