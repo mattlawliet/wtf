@@ -1171,7 +1171,8 @@ object WTFClient : ClientModInitializer {
                 stackType = type,
                 hasCustomName = hasCustomName,
                 claimed = claimed,
-                genericEmptyHash = genericEmptyHash(type)
+                genericEmptyHash = genericEmptyHash(type),
+                chestCoords = coordStr,
             ) ?: continue
             slotLedger[pos] = uuid
             claimed.add(uuid)
@@ -1289,7 +1290,8 @@ object WTFClient : ClientModInitializer {
                 stackType = stackType,
                 hasCustomName = hasCustomName,
                 claimed = shulkersInChest,
-                genericEmptyHash = genericEmptyHash(stackType)
+                genericEmptyHash = genericEmptyHash(stackType),
+                chestCoords = coordStr,
             )
             if (matchedUUID != null) {
                 shulkersInChest.add(matchedUUID)
@@ -3359,8 +3361,16 @@ object WTFClient : ClientModInitializer {
                     // claim can go to the wrong one, permanently, and the first
                     // rename afterwards inherits the wrong history. The count is
                     // right either way, and the count is what the player reads.
+                    //
+                    // Vanished records first. "ex-inv" is also the state of a box
+                    // sitting in a chest the mod has seen, and claiming the oldest
+                    // took an unmarked twin's record out of the chest it was still
+                    // in, leaving the marked box that had actually come back
+                    // stranded (reported 2026-09-24, hopper between two chests).
                     recoveryCandidates.firstOrNull { it.coords == ss.second }
-                        ?: recoveryCandidates.minWithOrNull(
+                        ?: recoveryCandidates.filter { it.lastKnown || it.coords.isEmpty() }
+                            .ifEmpty { recoveryCandidates }
+                            .minWithOrNull(
                             compareBy(
                                 { if (it.firstSeen > 0) it.firstSeen else Long.MAX_VALUE },
                                 { it.uuid },
@@ -3676,6 +3686,11 @@ object WTFClient : ClientModInitializer {
                 }
                 digest.update(1.toByte())
                 intToBytes(stableItemHash(s)).forEach { digest.update(it) }
+                // hashItemAndComponents leaves the count out, so a box of 5 stone
+                // and a box of 20 stone were the same box to every content match -
+                // a half-full storage box could take a full one's record and mark.
+                // Added in save v18, which re-fingerprints the saved records.
+                intToBytes(s.count).forEach { digest.update(it) }
             }
         }
         val result = digest.digest().toHex()
@@ -3820,7 +3835,7 @@ object WTFClient : ClientModInitializer {
     }
 
     // Bumped whenever the on-disk shape changes; migrate() below is gated on it.
-    private const val SAVE_VERSION = 17
+    private const val SAVE_VERSION = 18
 
     // Set when load() could not read an existing save. save() refuses to run
     // while this is true, so a parse failure can never be laundered into an
@@ -3954,6 +3969,24 @@ object WTFClient : ClientModInitializer {
                 entry.lastLocation = lastLocationOf(entry.dim, entry.coords)
                 entry.coords = ""
             }
+        }
+        if (from < 18) {
+            // The fingerprint now includes item counts, so every stored
+            // contentHash is from the old formula. cachedContents is the box's
+            // contents as the mod last saw them - every saved record carries it -
+            // so the new hash can be recomputed exactly. A cache that will not
+            // read back leaves the old hash, which heals on the box's next sighting.
+            var redone = 0
+            for (entry in trackedShulkers.values) {
+                val cache = entry.cachedContents ?: continue
+                val items = deserializeNbtToItems(cache)
+                if (items.all { it.isEmpty }) continue
+                val list = NonNullList.withSize(SHULKER_SLOTS, ItemStack.EMPTY)
+                items.forEachIndexed { i, st -> if (i < SHULKER_SLOTS) list[i] = st }
+                entry.contentHash = fingerprintItems(entry.type, if (isUnnamed(entry.name)) "" else entry.name, list)
+                redone++
+            }
+            log("migrate: re-fingerprinted $redone records with item counts")
         }
         // v16 dropped the unused `nextSerial` field. Gson ignores it on read, so
         // no data fixup is needed - the bump exists to record the shape change.

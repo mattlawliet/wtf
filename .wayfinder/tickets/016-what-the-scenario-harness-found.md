@@ -66,6 +66,26 @@ icon. Three separate faults, all reproduced by the scenario "twins in a chest" b
 - **Chest seeding went slot by slot.** An earlier slot's content match claimed the record the
   persisted ledger had pinned to a later slot. Pinned slots are seeded first.
 
+## 5. A hopper, identical twins, and a fingerprint without counts (dev client, 2026-09-24)
+
+A marked pink box dropped into a chest over a hopper showed marked in the chest below, but
+taking it out gave no mark and no "retrieved". Reproduced as "hopper: marked twin lands in a
+fuller chest". Three faults:
+
+- **Slot numbers were compared across containers.** The resolver's slot rule excluded any
+  record pinned to a different slot number - of any container - so the marked record (slot 20
+  of the home chest) was refused by slot 3 of the bottom chest. Its twin, slot continuity, also
+  matched slot N of one chest to slot N of any other. Both now apply inside one container only
+  (`ShulkerIdentityResolver.inContainer`).
+- **"ex-inv" means two things.** It is a box that vanished and a box sitting in a chest the mod
+  has seen. The resolver and the scan's recovery pass both claimed the oldest, which was the
+  unmarked twin still in the home chest. A record seen sitting in another container is now the
+  last resort; a vanished one is preferred.
+- **The fingerprint had no item counts.** A box of 5 stone and one of 20 were the same box to
+  every content match; the full suite showed a new box claiming a marked record from another
+  chest that way. Counts are in the fingerprint now; save v18 re-fingerprints every saved
+  record from its cached contents (tested by rewriting a save as v17 with a stale hash).
+
 ## Settle
 
 Each has a scenario that failed before its fix and passes after: "two clicks inside one round

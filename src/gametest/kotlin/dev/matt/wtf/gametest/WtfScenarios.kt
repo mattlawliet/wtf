@@ -2,6 +2,7 @@ package dev.matt.wtf.gametest
 
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
+import net.minecraft.core.BlockPos
 import net.minecraft.server.MinecraftServer
 import java.util.Properties
 
@@ -27,9 +28,12 @@ class WtfScenarios : FabricClientGameTest {
                 conn.clientLevel.waitForChunksRender()
                 ctx.waitTicks(120)
             }
-            val relog = {
+            // `offline` runs between disconnect and reconnect - the only moment
+            // the save file can be edited without the mod writing over it.
+            val relog = { offline: () -> Unit ->
                 h.beforeRelog = h.logLines()
                 conn.close()
+                offline()
                 conn = server.connect()
                 joined()
             }
@@ -43,6 +47,7 @@ class WtfScenarios : FabricClientGameTest {
                 hopperCarriesABox(h)
                 resyncWithChestOpen(h)
                 twinsInAChest(h)
+                hopperTwinToAFullerChest(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -272,7 +277,7 @@ class WtfScenarios : FabricClientGameTest {
 
     // Ticket 003, path 4: a marked box in the ender chest across a relog. The
     // ender chest has no position, so the record's identity is slot + content.
-    private fun enderAcrossRelog(h: Harness, relog: () -> Unit) = h.scenario("003: ender chest box across a relog") {
+    private fun enderAcrossRelog(h: Harness, relog: (() -> Unit) -> Unit) = h.scenario("003: ender chest box across a relog") {
         val a = h.area()
         h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:ender_chest")
         h.put("hotbar.0", h.box("Ender", h.uniqueFill()))
@@ -285,8 +290,20 @@ class WtfScenarios : FabricClientGameTest {
         val before = h.one("Ender")
         h.check(before.state == "enderchest" && before.happy, "setup: Ender at ${before.state} happy=${before.happy}")
 
-        relog()
+        // Save v18 added item counts to the fingerprint. Turn the save back into
+        // a v17 one with a stale hash, and the load must recompute it from the
+        // record's cached contents.
+        relog {
+            val save = java.io.File(h.gameDir, "config/wtf").listFiles()!!
+                .map { java.io.File(it, "moods.json") }.filter { it.exists() }.maxBy { it.lastModified() }
+            val root = com.google.gson.JsonParser.parseString(save.readText()).asJsonObject
+            root.addProperty("version", 17)
+            root.getAsJsonObject("tracked_shulkers").getAsJsonObject(before.uuid).addProperty("contentHash", "stale")
+            save.writeText(root.toString())
+        }
         h.check(h.named("Ender").size == 1, "after relog, before opening: ${h.named("Ender")}")
+        val migrated = h.named("Ender").singleOrNull()
+        h.check(migrated?.hash == before.hash, "v17 -> v18 did not recompute the hash: ${migrated?.hash} vs ${before.hash}")
         h.cmd("tp Player0 ${a.x - 2}.5 -60 ${a.z}.5 -90 30")
         h.ctx.waitTicks(20)
         h.openAt(a)
@@ -352,6 +369,74 @@ class WtfScenarios : FabricClientGameTest {
         val marked = h.records().filter { it.happy && it.type == "minecraft:pink_shulker_box" && it.coords == "${a.x},${a.y},${a.z}" }
         h.note("marked pink records here: " + marked.joinToString { "${it.uuid.take(8)}#${it.slotIndex}" })
         h.check(marked.size == 1, "expected one marked record in the chest, have ${marked.size}")
+    }
+
+    // Reported 2026-09-24: one of two identical pink boxes, marked, dropped into
+    // a chest over a hopper. It showed marked in the chest below, but taking it
+    // out gave no mark and no "retrieved" - the unmarked twin's record, still
+    // sitting in the first chest, was claimed instead. The chest below already
+    // held boxes, so the arrival landed at a different slot number than it left.
+    private fun hopperTwinToAFullerChest(h: Harness) = h.scenario("hopper: marked twin lands in a fuller chest") {
+        val a = h.area()
+        val home = BlockPos(a.x - 1, a.y, a.z + 2)
+        val top = a.above()
+        val bottom = a.south()
+        h.cmd("setblock ${home.x} ${home.y} ${home.z} minecraft:chest")
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:hopper[facing=south]")
+        h.cmd("setblock ${top.x} ${top.y} ${top.z} minecraft:chest")
+        h.cmd("setblock ${bottom.x} ${bottom.y} ${bottom.z} minecraft:chest")
+        val fill = h.uniqueFill()
+        val twin = h.box(null, fill, color = "pink_shulker_box")
+        // The unmarked twin is seen first, so its record is the OLDER one - the
+        // one a claim-the-oldest rule reaches for.
+        h.cmd("item replace block ${home.x} ${home.y} ${home.z} container.19 with $twin")
+        h.openAt(home)
+        h.closeScreen()
+        h.ctx.waitTicks(20)
+        h.cmd("item replace block ${home.x} ${home.y} ${home.z} container.20 with $twin")
+        for (i in 0..2) h.cmd("item replace block ${bottom.x} ${bottom.y} ${bottom.z} container.$i with ${h.box("Filler$i", h.uniqueFill())}")
+
+        // Both twins get records; mark the one in 20 and take it out.
+        h.openAt(home)
+        val s20 = h.menuSlotOfContainer(20)
+        h.hover(s20)
+        h.pressToggle()
+        h.quickMoveAll(listOf(s20))
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val marked = h.records().single { it.happy && it.type == "minecraft:pink_shulker_box" && it.state == "inv" }
+        h.note("marked twin ${marked.uuid.take(8)} at ${marked.state}/${marked.coords}")
+
+        // Into the top chest; the hopper takes it while the screen is open.
+        h.openAt(top)
+        val inv = marked.coords.removePrefix("hotbar:").toInt() - 1
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(inv)))
+        // Long enough for the hopper (8 ticks), short of the scan's cleanup -
+        // so it is the close handler that notices the box gone, as in his log.
+        h.ctx.waitTicks(4)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val lk = h.records().single { it.uuid == marked.uuid }
+        h.note("after the hopper: ${lk.state}/${lk.coords}#${lk.slotIndex} from=${lk.from}")
+
+        h.openAt(bottom)
+        h.ctx.waitTicks(10)
+        val s3 = h.menuSlotOfContainer(3)
+        h.check(s3 in h.markedMenuSlots(), "the arrival in slot 3 shows no marker: ${h.markedMenuSlots()}")
+        h.check(h.logLines().any { it.contains("chest seed s3 -> ${marked.uuid.take(8)}") },
+            "opening the bottom chest did not bind the arrival to the marked record")
+        h.quickMoveAll(listOf(s3))
+        h.closeScreen()
+        h.ctx.waitTicks(60)
+        val after = h.records().filter { it.contentHash() == marked.hash }
+        h.note("pink records: " + after.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords} happy=${it.happy}" })
+        val mine = after.single { it.uuid == marked.uuid }
+        h.check(mine.state == "inv" && mine.happy, "the marked record did not come back with the box: ${mine.state} happy=${mine.happy}")
+        h.check(after.count { it.happy } == 1, "marks: ${after.count { it.happy }}")
+        h.check(after.filter { it.uuid != marked.uuid }.all { it.state == "ex-inv" && it.coords == "${home.x},${home.y},${home.z}" },
+            "the unmarked twin's record moved: $after")
+        val log = h.logLines()
+        h.check(log.any { it.contains("[LK]") && it.contains("inv") }, "no retrieved line (LK -> inv) in the log")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in
@@ -539,6 +624,8 @@ class WtfScenarios : FabricClientGameTest {
         h.closeScreen()
         h.check(h.one("Peek").happy, "mark lost while hovering")
     }
+
+    private fun Rec.contentHash() = hash
 
     @Suppress("unused")
     private fun onServer(h: Harness, f: (MinecraftServer) -> Unit) = h.server.runOnServer<RuntimeException> { f(it) }
