@@ -164,6 +164,9 @@ most of the potential pile.
   runClientGameTest`, results in `build/run/clientGameTest/wtf-scenarios.txt`. It reads the
   mod's state by reflection, because the save drops unmarked records.
 
+- **[Ship it](tickets/008-ship-it-into-the-instance.md): 2.4.2 released and installed in
+  `26.2-1`, saves backed up.** Open only for the played session on haphazarddamage.
+
 ## Not yet specified
 
 - **Whatever the checklist run turns up.** Nine scenarios have never been recorded once; the

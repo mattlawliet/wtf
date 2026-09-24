@@ -35,3 +35,15 @@ ticket is the asking.
 
 The jar is in `26.2-1`, the pre-install save is backed up, and the boss has played a session
 without the mod lying to him.
+
+## 2026-09-24: installed, waiting on the played session
+
+- **Version:** the prototype line is over - **2.4.2**, released to the public `main` snapshot
+  (`1e61592`, CI green) from `26.2_flawless` `2f9c5fb`. Modrinth upload is the boss's; the jar and
+  a paste-ready changelog are in `releases/`.
+- **Installed** in `26.2-1`: `wtf-2.4.2_26.2.jar`, with 2.4.1 disabled beside it (rollback is a rename).
+- **Saves backed up first**: all 8 `moods.json` in the instance, `~/wtf-marks-backup-2026-09-24.tar.gz`.
+  Each world's save migrates to v18 (item counts in the fingerprint) on its first join.
+
+Still open: the settle's last condition - a played session on `mc.haphazarddamage.com` (the
+twelve look-alike boxes) with marks surviving chests, moves and a relog.
