@@ -3696,37 +3696,28 @@ object WTFClient : ClientModInitializer {
             log("--- debug logging started ---")
         }
         val file = getConfigFile(id)
-        val backup = File(file.parentFile, file.name + ".bak")
-        if (!file.exists() && !backup.exists()) return
+        if (!anySaveExists(file)) return
 
-        val primary = if (file.exists()) readSave(file) else null
-        if (primary != null) {
-            applySave(primary)
-            return
-        }
-        // Primary missing or unreadable. The backup is the previous good write,
-        // so losing it costs one session's changes instead of everything.
-        val fallback = if (backup.exists()) readSave(backup) else null
-        if (fallback != null) {
-            applySave(fallback)
-            warn("§eSave file was unreadable - recovered from backup.§f")
-            log("load: primary unreadable, recovered from ${backup.name}")
-            return
-        }
-        // A leftover .tmp means the machine died between writing it and the
-        // rename - it is the newest complete save there is.
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        val salvage = if (tmp.exists()) readSave(tmp) else null
-        if (salvage != null) {
-            applySave(salvage)
-            warn("§eSave file was unreadable - recovered from an interrupted write.§f")
-            log("load: primary+backup unreadable, recovered from ${tmp.name}")
+        val loaded = loadNewestSave(file, ::readSave, ::log)
+        if (loaded != null) {
+            applySave(loaded.value)
+            when (loaded.source) {
+                SaveSource.PRIMARY -> {}
+                // The game died between writing the new save and moving it into
+                // place. Nothing was lost - it is the newest save there is - so
+                // this is a log line, not a warning.
+                SaveSource.TMP -> log("load: recovered the newest save from an interrupted write (${file.name}.tmp)")
+                SaveSource.BACKUP -> {
+                    warn("§eSave file was unreadable - recovered from backup.§f")
+                    log("load: primary unreadable, recovered from ${file.name}.bak")
+                }
+            }
             return
         }
         saveBlocked = true
         resetWorldState()
         warn("§cCould not read your WTF save (and no usable backup). Marks are hidden this session and nothing will be overwritten - see ${file.path}§f")
-        log("load: FAILED, saves blocked. primary=${file.exists()} backup=${backup.exists()}")
+        log("load: FAILED, saves blocked. primary=${file.exists()} backup=${bakOf(file).exists()} tmp=${tmpOf(file).exists()}")
     }
 
     // Gson builds ShulkerState without the Kotlin constructor - the class has
@@ -4341,62 +4332,18 @@ object WTFClient : ClientModInitializer {
             chestSlotLedger = prunedLedger
         ))
         log("save: tracked_shulkers=${happyShulkers.size}, cachedContents=$totalCached (${totalBytes}B), json=${json.length} chars")
-        writeAtomically(file, json)
+        persist(file, json)
     }
 
-    // save() runs from ~20 call sites including per-tick sweeps, so a plain
-    // writeText() leaves a truncated file behind on any crash mid-write - and a
-    // truncated file is exactly what load() cannot parse. Write a temp file,
-    // rotate the current one to .bak, then move the temp into place.
-    //
-    // The rename alone is not enough on a power cut. Without fsync the file data
-    // sits in page cache while the rename hits the journal, so the machine comes
-    // back with a 0-byte moods.json - and because save() runs again seconds later,
-    // that empty file gets rotated into .bak too and both copies are gone. Flush
-    // the temp's contents before renaming, and flush the directory after, so the
-    // rename itself is durable.
-    private fun writeAtomically(file: File, json: String) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        val backup = File(file.parentFile, file.name + ".bak")
+    private fun persist(file: File, json: String) {
         try {
-            java.io.FileOutputStream(tmp).use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-                out.fd.sync()
-            }
-            // A zero-length primary is the post-crash corpse of an older write.
-            // Rotating it over .bak destroys the last good copy, so don't.
-            if (file.exists() && file.length() > 0) {
-                java.nio.file.Files.move(
-                    file.toPath(), backup.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                )
-            }
-            java.nio.file.Files.move(
-                tmp.toPath(), file.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE
-            )
-            syncDir(file.parentFile)
+            writeAtomically(file, json, ::log)
         } catch (e: Exception) {
-            // Don't leave a half-written temp lying around, and say so out loud -
-            // a silently failing save is how you find out at the next login.
-            tmp.delete()
+            // Say so out loud - a silently failing save is how you find out at
+            // the next login.
             saveBlocked = true
             warn("§cCould not write your WTF save: $e§f")
             log("save: FAILED, saves blocked: $e")
-        }
-    }
-
-    // Renames are only durable once the directory entry is on disk. Best effort:
-    // Windows refuses to open a directory as a channel, and NTFS journals the
-    // rename anyway, so a failure here is logged and ignored.
-    private fun syncDir(dir: File) {
-        try {
-            java.nio.channels.FileChannel.open(
-                dir.toPath(), java.nio.file.StandardOpenOption.READ
-            ).use { it.force(true) }
-        } catch (e: Exception) {
-            log("save: dir sync skipped: $e")
         }
     }
 }
