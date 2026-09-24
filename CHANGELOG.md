@@ -1,38 +1,30 @@
 # Changelog
 
-## 2.4.2-rc.1
+## 2.4.2
 
-Tested by the new client gametests rather than by hand: a real client driving a
-real dedicated server under Xvfb, fourteen scenarios, all passing - and all
-passing again with itemscroller, malilib, tweakeroo and peek loaded.
+Identical boxes, fast clicking and saving, found by playing and by automated
+tests: client gametests that drive a real client against a real dedicated
+server (24 scenarios), and a random-walk fuzzer that moves boxes through every
+place a box can go and checks the mod against the server after every step.
 
-- **Fast clicks no longer leave a ghost box on the cursor.** Every click told
-  the server a hash that included the mod's own stamp, so the server
-  "corrected" every click; a correction that arrived after the next click had
-  been made overwrote it. That was also the stamp wipe on every click that the
-  mod spent so much effort repairing - it now happens about a fifth as often.
-- **F with no screen open is followed.** Two marked boxes swapped between the
-  hands no longer trade records, and the move is logged like any other.
-- **A different box landing in a slot another marked box just left** no longer
-  inherits its identity and mark.
-- **Dyeing a marked box** keeps its record and now its colour too.
-- **A crash between the save's two renames no longer loses the last save**,
-  and a corrupt save file is set aside as `moods.json.corrupt` instead of being
-  rotated over the good backup.
-- Fabric Loader 0.19.3 (peek needs it).
+- **Identical boxes stay apart.** Marking one no longer marks its twin, moving
+  one no longer moves the mark, and the mark survives hoppers, relogs, the
+  crafting grid and itemscroller's alt-move.
+- **No ghost box on the cursor after fast clicks.** Every click sent the server
+  a hash that included the mod's own stamp, so the server "corrected" every
+  click, and a correction arriving after the next click overwrote it.
+- **Two chests side by side are two chests**, and a double chest in a wall of
+  double chests keeps one identity whichever half you open.
+- **Placing, breaking and picking up a marked box** keeps its mark.
+- **F with no screen open is tracked**; two marked boxes swapped between the
+  hands keep their own records.
+- **Dyeing a marked box** keeps its mark and updates its colour.
+- **Item counts are part of a box's fingerprint**, so a half-full box is no
+  longer taken for a full one. Saves are upgraded automatically (format v18).
+- **A crash while saving can no longer lose the newest save**, and a corrupt
+  save is set aside as `moods.json.corrupt` instead of overwriting the backup.
 
-Then played in the dev client and fuzzed - a headless random walk of boxes through every
-place a box may go, checked against the server after every step. Fixed from that:
-
-- **Identical boxes** no longer both show the marker, trade marks when one is moved, lose
-  the mark through a hopper, or hand it to the wrong one after a relog, a crafting-grid
-  round trip, or an alt-move with itemscroller.
-- **Two chests side by side are two chests**, and a double chest in a wall of double
-  chests keeps one identity whichever half you open.
-- **Placing and breaking a marked box** keeps its record - the placed block no longer
-  gives it an empty box's fingerprint.
-- **Item counts** are part of a box's fingerprint (save v18 re-fingerprints the saved
-  records), so a half-full box is no longer taken for a full one.
+Tested with itemscroller, tweakeroo, malilib and peek installed.
 
 ## 2.4.1
 
