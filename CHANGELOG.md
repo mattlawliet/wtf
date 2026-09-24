@@ -21,6 +21,19 @@ passing again with itemscroller, malilib, tweakeroo and peek loaded.
   rotated over the good backup.
 - Fabric Loader 0.19.3 (peek needs it).
 
+Then played in the dev client and fuzzed - a headless random walk of boxes through every
+place a box may go, checked against the server after every step. Fixed from that:
+
+- **Identical boxes** no longer both show the marker, trade marks when one is moved, lose
+  the mark through a hopper, or hand it to the wrong one after a relog, a crafting-grid
+  round trip, or an alt-move with itemscroller.
+- **Two chests side by side are two chests**, and a double chest in a wall of double
+  chests keeps one identity whichever half you open.
+- **Placing and breaking a marked box** keeps its record - the placed block no longer
+  gives it an empty box's fingerprint.
+- **Item counts** are part of a box's fingerprint (save v18 re-fingerprints the saved
+  records), so a half-full box is no longer taken for a full one.
+
 ## 2.4.1
 
 Two defects from the first played session on 2.4.0, both in the anvil.

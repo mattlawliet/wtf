@@ -116,6 +116,41 @@ strips in the scenario, 25 in his log; the mark ended on the twin. The scan's co
 (transit, hash, name, recovery) now skip identities the ledger holds in the open container.
 Scenario "marked box in, untracked twin out". Suite-wide duplicate-stamp strips: 0.
 
+## 8. The random-walk fuzzer and what it found (2026-09-24)
+
+`WTF_FUZZ=<seeds> WTF_FUZZ_STEPS=<n> xvfb-run -a ./gradlew runClientGameTest` walks seven
+boxes - distinct, unnamed twins, named twins - through every place a box may go (inventory,
+offhand, 2x2 grid, chest, double chest, trapped chest, barrel, ender chest, furnace, dispenser,
+dropper, a hopper between two chests, a chest minecart, placed, dropped, an item frame, a
+decorated pot, crafting table and anvil) with shift-clicks, carries, number-key and offhand
+swaps, F, placing, breaking, Q, hopper transfers, dispenser and dropper firing, marking and
+relogs - clicks inside one screen sometimes in the same tick. After every step the server's own
+record of where each box is gets held against the mod's records, markers and log.
+
+Found and fixed, each with a scenario that failed first:
+
+- **2x2 grid round trip minted a second record** - the player's own menu never closes, so its
+  ledger kept the box's record out of the scan's reach (introduced by fix 7).
+- **Placing a box hashed the empty client-side block**, giving the record an empty box's hash.
+- **A twin arriving in the inventory took a PLACED box's identity** once that hash was right.
+- **One dropped entity processed twice**, flipping an identical twin in hand to "item".
+- **Close handler handed a box the ledger had already identified to another twin's record.**
+- **After a relog the marked twin on the ground lost its mark to the one in the hotbar** -
+  entity ids do not survive a relog; the vanish check took any look-alike as proof of pickup.
+- **canonicalChestPos paired a chest with ANY neighbouring chest** - two singles were one chest,
+  and in a wall of doubles a half paired with the neighbouring double's half.
+- **Slot continuity ignored contents** - an unnamed record latched onto whatever box filled its
+  ender slot after a change the mod did not see.
+- **A box back from the grid gave its mark to a stale look-alike record.**
+
+Not the mod's: a click the server refuses, landing as the screen closes, leaves vanilla's own
+client showing a ghost stack (the correction is addressed to a menu that no longer exists).
+Measured with plain stone the mod never touches: 3 of 12 fast click-and-close rounds. The fuzzer
+sets such inventory desyncs aside.
+
+Known limits it reports rather than fails: a record left where a box was before a move the mod
+cannot see (hopper, dispenser, dropper, item frame, pot, minecart) until the box is next seen.
+
 ## Settle
 
 Each has a scenario that failed before its fix and passes after: "two clicks inside one round

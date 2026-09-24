@@ -41,7 +41,9 @@ there makes the repair rate scale with FPS (see `dedupeOpenContainerStamps`).
 against a real dedicated server, no window on the desktop, results in
 `build/run/clientGameTest/wtf-scenarios.txt` and per-scenario mod logs beside
 it. `WTF_SCENARIOS=<regex>` runs a subset; `WTF_GAMETEST_MODS=run/mods` loads
-other mods' jars too. Anything that changes identity, the ledger or the scan
+other mods' jars too. `WTF_FUZZ=1,2,3 WTF_FUZZ_STEPS=100` runs the random-walk
+fuzzer instead (build/run/clientGameTest/wtf-fuzz.txt; a failing seed replays
+exactly). Anything that changes identity, the ledger or the scan
 should come with a scenario that fails before the change.
 
 ## Stamps and the server
