@@ -56,6 +56,7 @@ class WtfScenarios : FabricClientGameTest {
                 placeAndBreakAMarkedTwin(h)
                 hopperSnatchRace(h)
                 adjacentChests(h)
+                vanillaGhostControl(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
@@ -702,6 +703,47 @@ class WtfScenarios : FabricClientGameTest {
         h.ctx.waitTicks(40)
         val r3 = h.one("InD1")
         h.check(r3.coords == r2.coords && r3.state == "ex-inv", "reopening through the other half moved the record: ${r2.coords} -> ${r3.state}/${r3.coords}")
+    }
+
+    // Control for the fuzzer's "vanilla desync" label: the same race with stone,
+    // which the mod never stamps or tracks. Shift a stack into a hopper, snatch
+    // it straight back, close in the same tick. Notes only - it measures vanilla.
+    private fun vanillaGhostControl(h: Harness) = h.scenario("control: vanilla ghost after a refused click and a fast close") {
+        val a = h.area()
+        val below = a.south()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:hopper[facing=south]")
+        h.cmd("setblock ${below.x} ${below.y} ${below.z} minecraft:chest")
+        var ghosts = 0
+        val tries = 12
+        repeat(tries) { i ->
+            h.cmd("clear Player0")
+            h.put("hotbar.4", "minecraft:stone")
+            h.ctx.waitTicks(10)
+            h.openExact(a)
+            h.ctx.runOnClient<RuntimeException> { mc ->
+                val p = mc.player!!
+                val m = p.containerMenu
+                val mine = m.slots.first { it.container === p.inventory && it.containerSlot == 4 }.index
+                mc.gameMode!!.handleContainerInput(m.containerId, mine, 0, net.minecraft.world.inventory.ContainerInput.QUICK_MOVE, p)
+            }
+            h.ctx.waitTicks(i % 4)
+            h.ctx.runOnClient<RuntimeException> { mc ->
+                val p = mc.player!!
+                val m = p.containerMenu
+                val s0 = m.slots.first { it.container !== p.inventory && it.containerSlot == 0 }.index
+                mc.gameMode!!.handleContainerInput(m.containerId, s0, 0, net.minecraft.world.inventory.ContainerInput.QUICK_MOVE, p)
+                p.closeContainer()
+            }
+            h.ctx.waitTicks(40)
+            val client = (0..35).count { h.itemIdAt(it) == "minecraft:stone" }
+            val server = h.server.computeOnServer<Int, RuntimeException> { srv ->
+                val p = srv.playerList.getPlayerByName("Player0")!!
+                (0..35).count { p.inventory.getItem(it).item == net.minecraft.world.item.Items.STONE }
+            }
+            if (client != server) ghosts++
+            h.cmd("item replace block ${below.x} ${below.y} ${below.z} container.0 with minecraft:air")
+        }
+        h.note("stone: $ghosts of $tries fast click-and-close rounds left the client and server disagreeing")
     }
 
     // A marked box leaves by a path no click sees and a different box lands in
