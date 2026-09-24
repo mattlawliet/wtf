@@ -654,6 +654,7 @@ private class Fuzzer(
                 val invKeys = invSlots.map { it.spot.detail }.sorted()
                 val recKeys = rs.filter { it.state == "inv" }.map { it.coords }.sorted()
                 if (invKeys != recKeys) bad += "${mem.label}: twins in the inventory at $invKeys, records say $recKeys"
+                if (rs.size > mem.twins) soft.merge("${mem.label}: more records than boxes", 1, Int::plus)
                 val lit = invSlots.count { it.spot.invIndex in shown }
                 val owed = rs.count { it.happy && it.state == "inv" && it.coords in invKeys }
                 if (lit != owed) bad += "${mem.label}: $lit markers on twins in the inventory, $owed marked records there"
@@ -698,7 +699,8 @@ private class Fuzzer(
     fun run(): Boolean {
         report.append("\n## seed $seed, $steps steps\n")
         build()
-        val s = idx * 7
+        // Counts stay within a stack of 64 for any seed position below 20.
+        val s = idx
         val give = listOf(
             Triple("hotbar.0", "Alpha$idx", boxItem("shulker_box", "Alpha$idx", "dirt", 5 + s)),
             Triple("hotbar.1", "pink", boxItem("pink_shulker_box", null, "stone", 10 + s)),
@@ -760,7 +762,21 @@ private class Fuzzer(
             trace.append("$step. $action\n").append(moved.joinToString("") { "      $it\n" })
             history.addLast("$step. $action")
             if (history.size > 25) history.removeFirst()
-            val bad = check(t, action, actedOn, since)
+            val wasRelog = relogCheck != null
+            var bad = check(t, action, actedOn, since)
+            // Identity fights and relog changes are failures however they settle.
+            if (bad.isNotEmpty() && !wasRelog && bad.none { it.contains("identity-fight") }) {
+                // The mod settles on purpose - a one-second grace before a vanished
+                // box is demoted, a 40-tick scan heartbeat. Give it that long once
+                // more; only what is still wrong afterwards is a failure.
+                ctx.waitTicks(60)
+                val t2 = truth()
+                val again = check(t2, action, actedOn, emptyList())
+                if (again.isEmpty()) {
+                    soft.merge("settled within 6s: ${bad.first().take(60)}", 1, Int::plus)
+                    bad = emptyList()
+                } else bad = again
+            }
             lastTruth = t
             if (bad.isNotEmpty()) {
                 report.append("  FAIL at step $step: $action\n")

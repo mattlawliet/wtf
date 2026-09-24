@@ -54,12 +54,14 @@ class WtfScenarios : FabricClientGameTest {
                 swapPlacesWithAnUntrackedTwin(h)
                 gridRoundTrip(h)
                 placeAndBreakAMarkedTwin(h)
+                hopperSnatchRace(h)
                 slotTakenByADifferentBox(h)
                 fastClicksLeaveNoGhost(h)
                 dyeAMarkedBox(h)
                 bulkMove(h)
                 handRestock(h)
                 tooltipHover(h)
+                groundTwinAcrossRelog(h, relog)
                 enderAcrossRelog(h, relog)
             } finally {
                 conn.close()
@@ -279,6 +281,34 @@ class WtfScenarios : FabricClientGameTest {
         h.check(sync.all { it.happy && it.state == "ex-inv" && it.coords == "${a.x},${a.y},${a.z}" }, "Sync not where it is: $sync")
         h.check(stay.size == 1 && stay[0].coords == "hotbar:2", "Stay (never moved) says $stay")
         h.check(stay.size == 1 && h.stampAt(1) == stay[0].uuid, "Stay's stamp was not put back: ${h.stampAt(1)}")
+    }
+
+    // Found by WtfFuzz (seed 14): the marked twin lying on the ground, its
+    // unmarked twin in the hotbar. Entity ids do not survive a relog and
+    // unmarked records are not saved, so the hotbar twin claimed the ground
+    // twin's record - and its mark.
+    private fun groundTwinAcrossRelog(h: Harness, relog: (() -> Unit) -> Unit) = h.scenario("marked twin on the ground across a relog") {
+        h.area()
+        val fill = h.uniqueFill()
+        val twin = h.box(null, fill, color = "lime_shulker_box")
+        h.put("hotbar.0", twin)
+        h.put("hotbar.1", twin)
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        val marked = h.records().single { it.happy && it.state == "inv" && it.coords == "hotbar:1" }
+        h.select(0)
+        h.ctx.getInput().pressKey { it.keyDrop }
+        h.ctx.waitTicks(60)
+        val before = h.records().single { it.uuid == marked.uuid }
+        h.note("before relog: ${before.state}/${before.coords.take(30)}")
+        h.check(before.state == "item", "setup: the marked twin is not on the ground: ${before.state}")
+        relog {}
+        h.ctx.waitTicks(60)
+        val rs = h.records().filter { it.hash == marked.hash }
+        h.note("after relog: " + rs.joinToString { "${it.uuid.take(8)}=${it.state}/${it.coords.take(20)} happy=${it.happy}" })
+        h.check(rs.singleOrNull { it.happy }?.let { it.uuid == marked.uuid && it.state == "item" } == true,
+            "the mark left the ground twin: $rs")
+        h.check(rs.filter { !it.happy }.all { it.state == "inv" }, "the hotbar twin is not an unmarked inv record: $rs")
     }
 
     // Ticket 003, path 4: a marked box in the ender chest across a relog. The
@@ -587,6 +617,43 @@ class WtfScenarios : FabricClientGameTest {
         h.check(rs.size == 2, "two twins, ${rs.size} records")
         h.check(rs.count { it.happy } == 1, "marks: ${rs.count { it.happy }}")
         h.check(rs.all { it.state == "inv" }, "not both back in the inventory: $rs")
+    }
+
+    // Found by WtfFuzz (seed 15): a box shift-clicked into a hopper and straight
+    // back out. The hopper had already pushed it on, so the predicted move out
+    // never happened on the server - and the record kept claiming the slot.
+    private fun hopperSnatchRace(h: Harness) = h.scenario("hopper: snatch a box back that already moved on") {
+        val a = h.area()
+        val below = a.south()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:hopper[facing=south]")
+        h.cmd("setblock ${below.x} ${below.y} ${below.z} minecraft:chest")
+        for (gap in listOf(0, 1, 2, 3, 4, 6, 8, 10)) {
+            val name = "Snatch$gap"
+            h.put("hotbar.4", h.box(name, h.uniqueFill()))
+            h.ctx.waitTicks(60)
+            h.markInHand(4)
+            h.openAt(a)
+            h.quickMoveAll(listOf(h.menuSlotOfInventory(4)).also { h.ctx.waitTicks(0) })
+            if (gap > 0) h.ctx.waitTicks(gap)
+            h.ctx.runOnClient<RuntimeException> { mc ->
+                val p = mc.player!!
+                val s0 = p.containerMenu.slots.first { it.container !== p.inventory && it.containerSlot == 0 }.index
+                mc.gameMode!!.handleContainerInput(p.containerMenu.containerId, s0, 0, net.minecraft.world.inventory.ContainerInput.QUICK_MOVE, p)
+            }
+            h.closeScreen()
+            h.ctx.waitTicks(80)
+            val serverInv = h.server.computeOnServer<Int, RuntimeException> { srv ->
+                val p = srv.playerList.getPlayerByName("Player0")!!
+                (0..35).count { !p.inventory.getItem(it).isEmpty }
+            }
+            val r = h.one(name)
+            h.note("gap $gap: record ${r.state}/${r.coords}; boxes in the server inventory: $serverInv")
+            h.check(!(r.state == "inv" && serverInv == 0), "gap $gap: the record claims ${r.coords} but the inventory is empty")
+            // Start the next round clean.
+            h.cmd("clear Player0")
+            h.cmd("item replace block ${below.x} ${below.y} ${below.z} container.0 with minecraft:air")
+            h.ctx.waitTicks(30)
+        }
     }
 
     // A marked box leaves by a path no click sees and a different box lands in

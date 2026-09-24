@@ -219,6 +219,9 @@ object WTFClient : ClientModInitializer {
             if (stack.isEmpty || !isShulkerItem(stack)) continue
             val uuid = getItemUUID(stack)
             if (uuid == entry.uuid) return true
+            // A stack another record holds by position is that record's box.
+            val key = indexToKey(i)
+            if (trackedShulkers.values.any { it !== entry && it.state == "inv" && it.coords == key }) continue
             if (uuid == null && entry.contentHash.isNotEmpty() &&
                 fingerprintFromItem(stack) == entry.contentHash
             ) return true
@@ -242,7 +245,16 @@ object WTFClient : ClientModInitializer {
                 val pos = BlockPos(c[0], c[1], c[2])
                 !level.isLoaded(pos) || level.getBlockState(pos).block is net.minecraft.world.level.block.ShulkerBoxBlock
             }
-            "item" -> e.entity_id.toIntOrNull()?.let { level.getEntity(it) } != null
+            // The entity id does not survive a relog, so an id that no longer
+            // resolves is not proof the box was picked up: a matching item still
+            // lying where the record says counts as still there (found by
+            // WtfFuzz, seed 14 - after a relog the marked twin on the ground
+            // handed its mark to the unmarked one in the hotbar).
+            "item" -> e.entity_id.toIntOrNull()?.let { level.getEntity(it) } != null ||
+                parseVec3(e.coords)?.let { (x, y, z) ->
+                    level.getEntitiesOfClass(ItemEntity::class.java, net.minecraft.world.phys.AABB(x - 1.5, y - 1.5, z - 1.5, x + 1.5, y + 1.5, z + 1.5))
+                        .any { isShulkerItem(it.item) && fingerprintFromItem(it.item) == e.contentHash }
+                } == true
             else -> false
         }
     }
@@ -1553,8 +1565,15 @@ object WTFClient : ClientModInitializer {
 
         candidates.firstOrNull { getItemUUID(it.second) == entry.uuid }?.let { return it }
 
-        val newOrChanged = candidates.filter { (_, stack) ->
+        val newOrChanged = candidates.filter { (key, stack) ->
             val uuid = getItemUUID(stack)
+            // A stack that already answers to another record is that record's
+            // box, and so is a slot another inventory record holds. Without this
+            // a twin the click ledger had followed out of a dropper was handed to
+            // the OTHER twin's record here at close, and the next scan overrode
+            // it back (found by WtfFuzz, seed 12).
+            if (uuid != null && uuid != entry.uuid && uuid in trackedShulkers) return@filter false
+            if (trackedShulkers.values.any { it.uuid != entry.uuid && it.state == "inv" && it.coords == key }) return@filter false
             val snapshotStack = uuid?.let { snapshot[it]?.stack }
             snapshotStack == null || ItemStack.hashItemAndComponents(snapshotStack) != ItemStack.hashItemAndComponents(stack)
         }
@@ -2122,9 +2141,30 @@ object WTFClient : ClientModInitializer {
                         }
                         continue
                     }
-                    // Entity gone. If the player picked it up, the inventory scan
-                    // will flip the entry to inv shortly - give it a grace window.
+                    // Entity gone - or only renumbered. Ids do not survive a relog or
+                    // a chunk reload, and an id that no longer resolves said "picked
+                    // up" to the check below while the box lay exactly where it was.
+                    // A matching item at the recorded spot that no other record owns
+                    // is this one.
                     val coords = parseVec3(shulker.coords)
+                    val rebound = coords?.let { (x, y, z) ->
+                        level.getEntitiesOfClass(ItemEntity::class.java, net.minecraft.world.phys.AABB(x - 2.0, y - 2.0, z - 2.0, x + 2.0, y + 2.0, z + 2.0))
+                            .firstOrNull { e ->
+                                isShulkerItem(e.item) && fingerprintFromItem(e.item) == shulker.contentHash &&
+                                    trackedShulkers.values.none { o -> o !== shulker && o.state == "item" && o.entity_id == e.id.toString() }
+                            }
+                    }
+                    if (rebound != null) {
+                        log("item: ${shulker.name} (${shulker.uuid.take(8)}) rebound from entity ${shulker.entity_id} to ${rebound.id}")
+                        shulker.entity_id = rebound.id.toString()
+                        itemVanishTicks.remove(shulker.uuid)
+                        itemVanishInvCount.remove(shulker.uuid)
+                        continue
+                    }
+                    // Straight after a join the entities have not all arrived yet.
+                    if (postJoinGraceTicks > 0) continue
+                    // If the player picked it up, the inventory scan
+                    // will flip the entry to inv shortly - give it a grace window.
                     val pos = coords?.let { BlockPos(it.first.toInt(), it.second.toInt(), it.third.toInt()) }
                     if (pos == null || !level.isLoaded(pos)) {
                         itemVanishTicks.remove(shulker.uuid)
@@ -2144,7 +2184,13 @@ object WTFClient : ClientModInitializer {
                     // Pickup signal can be confirmed early, every tick of the
                     // grace window - only the LK verdict needs the full window.
                     val baseline = itemVanishInvCount[shulker.uuid] ?: Int.MAX_VALUE
-                    if (entryInPlayerInventory(player, shulker) || countInvShulkers(player) > baseline) {
+                    // Evidence of a pickup is this record's own stamp in the inventory,
+                    // or one more box there than before. A look-alike that was already
+                    // there proves nothing: after a relog the unmarked twin in the
+                    // hotbar "confirmed" the pickup of the marked twin still on the
+                    // ground, and took its mark (found by WtfFuzz, seed 14).
+                    val stamped = player.inventoryMenu.slots.any { getItemUUID(it.item) == shulker.uuid }
+                    if (stamped || countInvShulkers(player) > baseline) {
                         // Picked up (uuid possibly wiped by sync). Flip to inv and
                         // queue a scan to re-link the entry to the stack.
                         itemVanishTicks.remove(shulker.uuid)
