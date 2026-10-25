@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.3
+
+- **Screens opened by commands no longer get filed under the chest you are
+  facing.** `/ec`, `/enderchest`, `/workbench`, `/craft` and any plugin menu
+  open with no block click behind them; the mod used to fall back to the
+  crosshair, so boxes put in a command-opened ender chest were recorded in
+  whatever chest the player was looking at. Such screens are now recognised
+  as summoned, and an ender chest by its title, however it was opened.
+
 ## 2.4.2
 
 Identical boxes, fast clicking and saving, found by playing and by automated

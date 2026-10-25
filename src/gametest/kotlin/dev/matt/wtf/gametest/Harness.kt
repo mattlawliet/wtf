@@ -106,6 +106,16 @@ class Harness(val ctx: ClientGameTestContext) {
         ctx.waitTicks(10)
     }
 
+    // What /craft, /ec and friends do: the server opens a menu with no block
+    // click behind it. The crosshair stays wherever it was.
+    fun openByServer(title: net.minecraft.network.chat.Component, menu: (Int, net.minecraft.world.entity.player.Inventory, net.minecraft.world.entity.player.Player) -> net.minecraft.world.inventory.AbstractContainerMenu) {
+        server.runOnServer<RuntimeException> { srv ->
+            srv.playerList.players[0].openMenu(net.minecraft.world.SimpleMenuProvider({ id, inv, p -> menu(id, inv, p) }, title))
+        }
+        ctx.waitFor({ it.gui.screen() is AbstractContainerScreen<*> }, 100)
+        ctx.waitTicks(10)
+    }
+
     // A right-click on exactly this block - the crosshair can clip a neighbour.
     fun openExact(pos: BlockPos) {
         ctx.runOnClient<RuntimeException> { mc ->
