@@ -1082,17 +1082,17 @@ object WTFClient : ClientModInitializer {
         // Misreading it routes ender contents into the ex-inv path and writes
         // ender boxes into a real chest's ledger.
         val usedPos = lastUsedBlockPos?.takeIf { tickCounter - lastUsedBlockTick <= USED_BLOCK_TTL }
-        openChestIsEnderChest = when {
-            usedPos != null ->
-                BuiltInRegistries.BLOCK.getKey(level.getBlockState(usedPos).block).toString() == "minecraft:ender_chest"
-            else -> {
-                // No recorded interaction (screen opened by a command, another
-                // player, etc). Fall back to the crosshair.
-                val hr = mc.hitResult
-                hr is BlockHitResult &&
-                    BuiltInRegistries.BLOCK.getKey(level.getBlockState(hr.blockPos).block).toString() == "minecraft:ender_chest"
-            }
-        }
+        // One click names one screen: a command run right after it gets none.
+        lastUsedBlockPos = null
+        // No recorded click means a command opened it (/ec, /craft, a vault
+        // plugin). It used to fall back to the crosshair, which filed /ec's
+        // contents under whatever chest the player was facing. A command ender
+        // chest still carries vanilla's title; a renamed chest's is a literal.
+        val title = (screen as? net.minecraft.client.gui.screens.Screen)?.title
+        openChestIsEnderChest =
+            (title?.contents as? net.minecraft.network.chat.contents.TranslatableContents)?.key == "container.enderchest" ||
+            (usedPos == null && title?.string == "Ender Chest") ||
+            (usedPos != null && BuiltInRegistries.BLOCK.getKey(level.getBlockState(usedPos).block).toString() == "minecraft:ender_chest")
 
         if (openChestIsEnderChest) {
             log("handleChestScreen: ender chest")
@@ -1109,12 +1109,14 @@ object WTFClient : ClientModInitializer {
             }
         }
 
-        // Fallback: the block the player actually clicked, else the crosshair.
+        // Fallback: the block the player actually clicked. Nothing clicked =
+        // not a place we know, and the close path records nothing.
         if (openChestPos == null) {
-            val pos = usedPos ?: (mc.hitResult as? BlockHitResult)?.blockPos
-            if (pos != null && level.getBlockEntity(pos) is BaseContainerBlockEntity) {
-                openChestPos = canonicalChestPos(pos, level)
-                log("handleChestScreen: container at ${blockLocation(openChestPos!!, level)} (from ${if (usedPos != null) "use" else "hitResult"})")
+            if (usedPos != null && level.getBlockEntity(usedPos) is BaseContainerBlockEntity) {
+                openChestPos = canonicalChestPos(usedPos, level)
+                log("handleChestScreen: container at ${blockLocation(openChestPos!!, level)} (from use)")
+            } else if (usedPos == null) {
+                log("handleChestScreen: no block clicked (command-opened?), not tracking as a container")
             }
         }
         }
@@ -2570,9 +2572,10 @@ object WTFClient : ClientModInitializer {
             //
             // handleChestScreen must run ONCE. It decides which container this
             // is, and on a re-init the recorded interaction has aged past
-            // USED_BLOCK_TTL, so it falls back to mc.hitResult - re-identifying
-            // the open chest as whatever the crosshair happens to be on now. Of
-            // 566 calls in that session, 549 resolved that way.
+            // USED_BLOCK_TTL, so it used to fall back to mc.hitResult -
+            // re-identifying the open chest as whatever the crosshair was on
+            // now (549 of 566 calls in that session). Now it would lose the
+            // chest instead.
             val firstInit = closeHandlerScreen !== screen
             if (screen is ShulkerBoxScreen) {
                 if (firstInit) handleShulkerScreen(mc, level, player, screen)

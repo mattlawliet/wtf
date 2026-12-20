@@ -67,6 +67,8 @@ class WtfScenarios : FabricClientGameTest {
                 bulkMove(h)
                 handRestock(h)
                 tooltipHover(h)
+                commandCraftFacingChest(h)
+                commandEnderFacingChest(h)
                 groundTwinAcrossRelog(h, relog)
                 enderAcrossRelog(h, relog)
             } finally {
@@ -934,6 +936,65 @@ class WtfScenarios : FabricClientGameTest {
         h.note("screenshot: ${shot.fileName}")
         h.closeScreen()
         h.check(h.one("Peek").happy, "mark lost while hovering")
+    }
+
+    // Reported 2026-10-25: workbenches opened by command (/craft) do not get on
+    // with the mod. No block click is recorded, so the screen used to be named
+    // after whatever the crosshair was on - here a chest holding a marked box,
+    // which the crafting menu's close then reconciled against.
+    private fun commandCraftFacingChest(h: Harness) = h.scenario("command-opened crafting table while facing a chest") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.0", h.box("Stash", h.uniqueFill()))
+        h.put("hotbar.1", h.box("Craft", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(0)
+        h.markInHand(1)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(80) // past USED_BLOCK_TTL, crosshair still on the chest
+        val stash = h.one("Stash")
+        h.check(stash.state == "ex-inv" && stash.coords == "${a.x},${a.y},${a.z}", "setup: Stash at ${stash.state}/${stash.coords}")
+
+        h.openByServer(net.minecraft.network.chat.Component.translatable("container.crafting")) { id, inv, _ ->
+            net.minecraft.world.inventory.CraftingMenu(id, inv)
+        }
+        h.carry(h.menuSlotOfInventory(1), 1)
+        h.ctx.waitTicks(10)
+        h.carry(1, h.menuSlotOfInventory(1))
+        h.closeScreen()
+        h.ctx.waitTicks(60)
+        val after = h.one("Stash")
+        h.note("Stash after /craft: ${after.state}/${after.coords} happy=${after.happy}; Craft: ${h.named("Craft")}")
+        h.check(after.uuid == stash.uuid && after.state == "ex-inv" && after.coords == stash.coords && after.happy,
+            "the chest's box was touched by a crafting menu: ${after.state}/${after.coords} happy=${after.happy}")
+        val craft = h.named("Craft")
+        h.check(craft.size == 1 && craft[0].state == "inv" && craft[0].happy, "Craft after the grid round trip: $craft")
+    }
+
+    // /ec: the vanilla ender chest menu, opened with no ender chest clicked.
+    // The crosshair fallback filed its contents under the chest it was facing.
+    private fun commandEnderFacingChest(h: Harness) = h.scenario("command-opened ender chest while facing a chest") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.2", h.box("Pocket", h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        h.markInHand(2)
+        h.openAt(a)
+        h.closeScreen()
+        h.ctx.waitTicks(80)
+
+        h.openByServer(net.minecraft.network.chat.Component.translatable("container.enderchest")) { id, inv, p ->
+            net.minecraft.world.inventory.ChestMenu.threeRows(id, inv, p.enderChestInventory)
+        }
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(2)))
+        h.closeScreen()
+        h.ctx.waitTicks(60)
+        val after = h.named("Pocket")
+        h.note("Pocket after /ec: $after")
+        h.check(after.size == 1 && after[0].state == "enderchest" && after[0].happy,
+            "a box put in a command-opened ender chest: ${after.map { "${it.state}/${it.coords} happy=${it.happy}" }}")
     }
 
     private fun Rec.contentHash() = hash
