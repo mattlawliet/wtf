@@ -68,6 +68,7 @@ class WtfScenarios : FabricClientGameTest {
                 bulkMove(h)
                 handRestock(h)
                 tooltipHover(h)
+                enderGhosts(h)
                 commandCraftFacingChest(h)
                 commandEnderFacingChest(h)
                 groundTwinAcrossRelog(h, relog)
@@ -971,6 +972,36 @@ class WtfScenarios : FabricClientGameTest {
         h.note("screenshot: ${shot.fileName}")
         h.closeScreen()
         h.check(h.one("Peek").happy, "mark lost while hovering")
+    }
+
+    // Seen live 2026-12-20 (evercrafter, 2.4.3): five ender slots each claimed
+    // by two records. Boxes taken out of the ender chest where the mod could not
+    // see it (another client, a plugin menu, a resync) stayed listed there after
+    // the player opened the ender chest and saw they were gone.
+    private fun enderGhosts(h: Harness) = h.scenario("ender chest seen empty clears what was listed there") {
+        val a = h.area()
+        for (i in 0..26) h.cmd("item replace entity Player0 enderchest.$i with air")
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:ender_chest")
+        h.put("hotbar.6", h.box("Ghost", h.uniqueFill()))
+        h.put("hotbar.7", h.box(null, h.uniqueFill()))
+        h.put("hotbar.8", h.box(null, h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        for (i in 6..8) h.markInHand(i)
+        h.openAt(a)
+        h.quickMoveAll((6..8).map { h.menuSlotOfInventory(it) })
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val before = h.records().filter { it.happy && it.state == "enderchest" }
+        h.check(before.size == 3, "setup: 3 marked boxes in the ender chest, got $before")
+
+        for (i in 0..26) h.cmd("item replace entity Player0 enderchest.$i with air")
+        h.ctx.waitTicks(10)
+        h.openAt(a)
+        h.ctx.waitTicks(20)
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        val ghosts = h.records().filter { it.happy && it.state == "enderchest" }
+        h.check(ghosts.isEmpty(), "listed in an ender chest seen empty: ${ghosts.map { "${it.name}/${it.from}" }}")
     }
 
     // Reported 2026-10-25: workbenches opened by command (/craft) do not get on
