@@ -3738,7 +3738,7 @@ object WTFClient : ClientModInitializer {
         save()
     }
 
-    internal fun resolveHappyShulkers(): List<ShulkerEntry> {
+    fun resolveHappyShulkers(): List<ShulkerEntry> {
         val mc = Minecraft.getInstance()
         val level = mc.level ?: return emptyList()
         val player = mc.player ?: return emptyList()

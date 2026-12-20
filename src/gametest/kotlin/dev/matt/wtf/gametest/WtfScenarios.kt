@@ -45,6 +45,7 @@ class WtfScenarios : FabricClientGameTest {
             }
             try {
                 joined()
+                uiShots(h)
                 baseline(h)
                 swapTwoMarkedBoxes(h)
                 swapWithPlacedTwin(h)
@@ -76,6 +77,40 @@ class WtfScenarios : FabricClientGameTest {
             }
         }
         h.finish()
+    }
+
+    // Not a check: screenshots of the mod's UI for design work.
+    // WTF_SCENARIOS=ui runs only this.
+    private fun uiShots(h: Harness) = h.scenario("ui shots") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        fun kit(name: String, color: String, vararg items: String) =
+            "minecraft:$color[minecraft:custom_name=\"$name\",minecraft:container=[" +
+                items.mapIndexed { i, it -> "{slot:$i,item:{id:\"minecraft:$it\",count:64}}" }.joinToString(",") + "]]"
+        h.put("hotbar.0", kit("Redstone", "red_shulker_box", "redstone", "repeater", "comparator", "observer", "piston", "sticky_piston", "hopper"))
+        h.put("hotbar.1", kit("Building", "white_shulker_box", "stone_bricks", "oak_planks", "glass", "deepslate_tiles", "quartz_block"))
+        h.put("hotbar.2", kit("Food", "orange_shulker_box", "cooked_beef", "golden_carrot", "bread"))
+        h.put("hotbar.3", kit("Ores", "cyan_shulker_box", "diamond", "iron_ingot", "gold_ingot", "emerald", "lapis_lazuli", "copper_ingot"))
+        h.put("hotbar.4", kit("Nether", "purple_shulker_box", "netherrack", "blackstone", "quartz", "glowstone", "magma_block"))
+        h.put("hotbar.5", h.box(null, h.uniqueFill()))
+        h.ctx.waitTicks(60)
+        for (i in 0..5) h.markInHand(i)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(3), h.menuSlotOfInventory(4)))
+        h.ctx.takeScreenshot("ui-chest")
+        h.closeScreen()
+        h.ctx.waitTicks(40)
+        h.ctx.runOnClient<RuntimeException> { mc ->
+            mc.setScreenAndShow(dev.matt.wtf.client.ShulkerGridScreen(dev.matt.wtf.client.WTFClient.resolveHappyShulkers()))
+        }
+        h.ctx.waitTicks(20)
+        h.ctx.takeScreenshot("ui-grid")
+        h.ctx.runOnClient<RuntimeException> { mc -> mc.setScreenAndShow(net.minecraft.client.gui.screens.inventory.InventoryScreen(mc.player!!)) }
+        h.ctx.waitTicks(20)
+        h.ctx.takeScreenshot("ui-inventory")
+        h.closeScreen()
+        h.ctx.waitTicks(20)
+        h.ctx.takeScreenshot("ui-world")
     }
 
     // Is the harness itself honest: a box handed over by the server, marked

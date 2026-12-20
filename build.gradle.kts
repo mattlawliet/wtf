@@ -170,3 +170,11 @@ publishing {
 		// retrieving dependencies.
 	}
 }
+
+// ponytail: Loom looks for 26.2's Mojang-patched LWJGL (3.4.1-mojang-2.15.0.3) only on Maven
+// Central, where it doesn't exist. Use stock LWJGL 3.4.1 instead; drop once Loom resolves it.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.lwjgl" && requested.version == "3.4.1-mojang-2.15.0.3") useVersion("3.4.1")
+    }
+}
