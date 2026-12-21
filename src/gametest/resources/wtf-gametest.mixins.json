@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "dev.matt.wtf.gametest.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["LagMixin"],
+	"injectors": { "defaultRequire": 1 }
+}

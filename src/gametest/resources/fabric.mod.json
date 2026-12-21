@@ -16,6 +16,7 @@
 			}
 		]
 	},
+	"mixins": ["wtf-gametest.mixins.json"],
 	"depends": {
 		"wtf": "*",
 		"fabric-client-gametest-api-v1": "*"

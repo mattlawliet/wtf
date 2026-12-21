@@ -1,0 +1,1 @@
+{ "providers": [ { "type": "ttf", "file": "wtf:ui.ttf", "size": 10.5, "oversample": 3.0, "shift": [0, 0] }, { "type": "reference", "id": "minecraft:default" } ] }

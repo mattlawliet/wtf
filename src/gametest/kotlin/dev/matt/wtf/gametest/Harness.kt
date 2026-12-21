@@ -62,7 +62,10 @@ class Harness(val ctx: ClientGameTestContext) {
         val p = BlockPos(nextArea * 16, -60, 32)
         nextArea++
         cmd("fill ${p.x - 4} -60 ${p.z - 4} ${p.x + 4} -56 ${p.z + 4} minecraft:air")
-        cmd("tp Player0 ${p.x - 2}.5 -60 ${p.z}.5 -90 30")
+        val tx = "${p.x - 2}.5"; val tz = "${p.z}.5" // "-2.5" for x 0: keep the string's meaning
+        cmd("tp Player0 $tx -60 $tz -90 30")
+        // Under lag the teleport lands late: wait until the client is there.
+        ctx.waitFor({ it.player!!.position().distanceToSqr(tx.toDouble(), -60.0, tz.toDouble()) < 1.0 }, 200)
         ctx.waitTicks(10)
         return p
     }
@@ -118,14 +121,19 @@ class Harness(val ctx: ClientGameTestContext) {
 
     // A right-click on exactly this block - the crosshair can clip a neighbour.
     fun openExact(pos: BlockPos) {
+        clickExact(pos)
+        ctx.waitFor({ it.gui.screen() is AbstractContainerScreen<*> }, 100)
+        ctx.waitTicks(10)
+    }
+
+    // The right-click alone: for blocks that may open nothing.
+    fun clickExact(pos: BlockPos) {
         ctx.runOnClient<RuntimeException> { mc ->
             val p = mc.player!!
             val face = net.minecraft.core.Direction.getApproximateNearest(p.x - (pos.x + 0.5), 0.0, p.z - (pos.z + 0.5))
             val hit = net.minecraft.world.phys.Vec3.atCenterOf(pos).add(face.stepX * 0.5, 0.0, face.stepZ * 0.5)
             mc.gameMode!!.useItemOn(p, net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.phys.BlockHitResult(hit, face, pos, false))
         }
-        ctx.waitFor({ it.gui.screen() is AbstractContainerScreen<*> }, 100)
-        ctx.waitTicks(10)
     }
 
     // Open and return as soon as the screen exists - for checks that care what
@@ -261,6 +269,12 @@ class Harness(val ctx: ClientGameTestContext) {
         (f.get(null) as Set<*>).map { it as Int }.toSet()
     }
 
+    // Names of the open menu's stacks that show a marker, slot order.
+    fun markerNames(): List<String> = ctx.computeOnClient<List<String>, RuntimeException> { mc ->
+        mc.player!!.containerMenu.slots.filter { dev.matt.wtf.client.BoxObserver.isMarked(it) }
+            .map { it.item.hoverName.string }
+    }
+
     fun pressToggle() {
         ctx.getInput().pressKey(toggleKey)
         ctx.waitTicks(5)
@@ -291,6 +305,31 @@ class Harness(val ctx: ClientGameTestContext) {
     // --- scenario bookkeeping ----------------------------------------------
 
     private var soft = mutableListOf<String>()
+
+    // ---- 3.0 tracker (BoxObserver / Sightings) ----
+    data class Seen(val place: String, val name: String, val marked: Boolean)
+
+    private fun seenOf(l: List<dev.matt.wtf.client.Sighting>) = l.map {
+        Seen(dev.matt.wtf.client.encodePlace(it.place), it.sig.name, it.marked)
+    }
+
+    fun seen(name: String): List<Seen> = ctx.computeOnClient<List<Seen>, RuntimeException> { _ ->
+        seenOf(dev.matt.wtf.client.BoxObserver.sightings.all()).filter { it.name == name }
+    }
+
+    // Lag-proof wait: poll the 3.0 list until it agrees, up to ~5 s.
+    fun awaitSeen(name: String, ok: (List<Seen>) -> Boolean): List<Seen> {
+        repeat(50) {
+            val s = seen(name)
+            if (ok(s)) return s
+            ctx.waitTicks(2)
+        }
+        return seen(name)
+    }
+
+    fun lost(name: String): List<Seen> = ctx.computeOnClient<List<Seen>, RuntimeException> { _ ->
+        seenOf(dev.matt.wtf.client.BoxObserver.sightings.notSeenLately()).filter { it.name == name }
+    }
 
     fun check(cond: Boolean, msg: String) {
         if (!cond) soft.add(msg)
@@ -339,7 +378,8 @@ class Harness(val ctx: ClientGameTestContext) {
         val overrode = lines.count { it.contains("OVERRODE") }
         if (overrode > 0) note("OVERRODE lines: $overrode")
         excerpt.takeLast(25).forEach { report.append("      > ").append(it.substringAfter("] ").take(160)).append('\n') }
-        if (crash != null) soft.add("crashed: $crash")
+        if (crash != null) soft.add("crashed: $crash at " +
+            crash.stackTrace.filter { it.className.startsWith("dev.matt.wtf.gametest") }.take(3).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" })
         if (soft.isEmpty()) {
             report.append("  PASS\n")
         } else {

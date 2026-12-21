@@ -69,15 +69,291 @@ class WtfScenarios : FabricClientGameTest {
                 handRestock(h)
                 tooltipHover(h)
                 enderGhosts(h)
+                v3EnderGhosts(h)
+                v3ChestToInventory(h)
+                v3PlaceBreakPickUp(h)
+                v3EditPlacedBox(h)
+                v3TwinsInAChest(h)
+                v3StableHash(h)
+                v3ClickThenVirtualScreen(h)
+                v3DropAndPickUp(h)
+                v3MarkersMatchTheList(h)
+                v3TwinMarks(h)
+                v3DeathDrops(h)
                 commandCraftFacingChest(h)
                 commandEnderFacingChest(h)
                 groundTwinAcrossRelog(h, relog)
                 enderAcrossRelog(h, relog)
+                v3AcrossRelog(h, relog)
             } finally {
                 conn.close()
             }
         }
         h.finish()
+    }
+
+    // ---------------------------------------------------------------- 3.0
+    // The 3.0 tracker (BoxObserver/Sightings), checked by what it says it saw.
+
+    private fun v3EnderGhosts(h: Harness) = h.scenario("v3: ender chest seen empty lists nothing there") {
+        val a = h.area()
+        for (i in 0..26) h.cmd("item replace entity Player0 enderchest.$i with air")
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:ender_chest")
+        h.put("hotbar.6", h.box("V3Ghost", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(6)))
+        h.closeScreen()
+        h.ctx.waitTicks(20)
+        h.check(h.seen("V3Ghost").map { it.place } == listOf("ender"), "setup: ${h.seen("V3Ghost")}")
+        h.check(h.lost("V3Ghost").isEmpty(), "a move counted as lost: ${h.lost("V3Ghost")}")
+
+        for (i in 0..26) h.cmd("item replace entity Player0 enderchest.$i with air")
+        h.openAt(a)
+        h.ctx.waitTicks(20)
+        h.closeScreen()
+        h.ctx.waitTicks(10)
+        h.check(h.seen("V3Ghost").isEmpty(), "ghost: ${h.seen("V3Ghost")}")
+        h.check(h.lost("V3Ghost").map { it.place } == listOf("ender"), "not 'not seen lately' from the ender chest: ${h.lost("V3Ghost")}")
+    }
+
+    private fun v3ChestToInventory(h: Harness) = h.scenario("v3: chest to inventory is a move") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.0", h.box("V3Mover", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.markInHand(0)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.ctx.waitTicks(10)
+        h.check(h.seen("V3Mover").map { it.place } == listOf("chest|minecraft:overworld|${a.x}|${a.y}|${a.z}"), "in chest: ${h.seen("V3Mover")}")
+        h.quickMoveAll(listOf(h.menuSlotOfContainer(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(10)
+        val s = h.seen("V3Mover")
+        h.check(s.map { it.place } == listOf("inv"), "back in inventory: $s")
+        h.check(s.all { it.marked }, "mark lost on the way: $s")
+        h.check(h.lost("V3Mover").isEmpty(), "counted as lost: ${h.lost("V3Mover")}")
+    }
+
+    private fun v3PlaceBreakPickUp(h: Harness) = h.scenario("v3: place, break, pick up") {
+        val a = h.area()
+        h.put("hotbar.0", h.box("V3Placed", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.markInHand(0)
+        h.placeFromHotbar(0, a.below())
+        h.ctx.waitTicks(10)
+        val placed = h.seen("V3Placed")
+        h.check(placed.size == 1 && placed[0].place.startsWith("placed|") && placed[0].marked, "after placing: $placed")
+        h.check(h.lost("V3Placed").isEmpty(), "placing counted as lost: ${h.lost("V3Placed")}")
+        val at = placed.firstOrNull()?.place?.split('|')?.drop(2)?.map { it.toInt() } ?: return@scenario
+        h.cmd("setblock ${at[0]} ${at[1]} ${at[2]} minecraft:air destroy")
+        h.ctx.waitTicks(30)
+        h.check(h.seen("V3Placed").none { it.place.startsWith("placed|") }, "still listed as placed after the break: ${h.seen("V3Placed")}")
+        h.cmd("tp Player0 ${at[0]}.5 ${at[1]} ${at[2]}.5")
+        h.ctx.waitTicks(40)
+        val back = h.seen("V3Placed")
+        h.check(back.map { it.place } == listOf("inv") && back.all { it.marked }, "after pick-up: $back")
+        h.check(h.lost("V3Placed").isEmpty(), "still 'not seen lately' after pick-up: ${h.lost("V3Placed")}")
+    }
+
+    private fun v3EditPlacedBox(h: Harness) = h.scenario("v3: editing a placed box keeps it and its mark") {
+        val a = h.area()
+        h.put("hotbar.0", h.box("V3Edit", h.uniqueFill()))
+        h.put("hotbar.1", "minecraft:dirt 5")
+        h.ctx.waitTicks(20)
+        h.markInHand(0)
+        h.placeFromHotbar(0, a.below())
+        h.ctx.waitTicks(10)
+        val at = h.seen("V3Edit").firstOrNull()?.place?.split('|')?.drop(2)?.map { it.toInt() }
+        h.check(at != null, "not placed: ${h.seen("V3Edit")}")
+        if (at == null) return@scenario
+        h.openExact(BlockPos(at[0], at[1], at[2]))
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(1)))
+        h.ctx.waitTicks(10)
+        h.closeScreen()
+        h.ctx.waitTicks(10)
+        val s = h.seen("V3Edit")
+        h.check(s.size == 1 && s[0].marked && s[0].place.startsWith("placed|"), "after the edit: $s")
+        h.check(h.lost("V3Edit").isEmpty(), "the old look counted as lost: ${h.lost("V3Edit")}")
+    }
+
+    private fun v3TwinsInAChest(h: Harness) = h.scenario("v3: identical twins are two boxes, one row") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        val twin = h.box("V3Twin", h.uniqueFill())
+        h.put("hotbar.0", twin)
+        h.put("hotbar.1", twin)
+        h.ctx.waitTicks(20)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0), h.menuSlotOfInventory(1)))
+        h.closeScreen()
+        h.ctx.waitTicks(10)
+        h.check(h.seen("V3Twin").size == 2, "twins: ${h.seen("V3Twin")}")
+        val rows = h.ctx.computeOnClient<List<Int>, RuntimeException> { _ ->
+            val s = dev.matt.wtf.client.BoxObserver.sightings
+            dev.matt.wtf.client.groupSightings(s.all(), s.notSeenLately()) { null }
+                .flatMap { g -> g.rows.filter { it.sig.name == "V3Twin" }.map { it.count } }
+        }
+        h.check(rows == listOf(2), "rows: $rows")
+    }
+
+    // Same contents must sign the same in every launch, or saved boxes all
+    // turn into "not seen lately" after a restart. A literal catches any
+    // per-JVM value (identity hashes) sneaking back into the hash.
+    private fun v3StableHash(h: Harness) = h.scenario("v3: contents hash is the same every launch") {
+        val hash = h.ctx.computeOnClient<String, RuntimeException> { _ ->
+            val items = listOf(
+                net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND, 5),
+                net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD).apply {
+                    set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Edge"))
+                },
+            )
+            dev.matt.wtf.client.BoxObserver.contentsHash(net.minecraft.world.item.component.ItemContainerContents.fromItems(items))
+        }
+        h.check(hash == GOLDEN_HASH, "hash: $hash")
+    }
+
+    // A chest that opens nothing (blocked, or a plugin cancels it), then a
+    // server-made 9x3 screen within the click window: a chest minecart, a
+    // /trash or shop GUI. It must not be filed under the chest's position.
+    private fun v3ClickThenVirtualScreen(h: Harness) = h.scenario("v3: a screen the clicked chest never opened is not that chest") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.cmd("setblock ${a.x} ${a.y + 1} ${a.z} minecraft:stone") // a block on top keeps a chest shut
+        h.put("hotbar.0", h.box("V3Virtual", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.clickExact(a)
+        h.ctx.waitTicks(5)
+        h.openByServer(net.minecraft.network.chat.Component.literal("Trash")) { id, inv, _ ->
+            net.minecraft.world.inventory.ChestMenu.threeRows(id, inv)
+        }
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(10)
+        val seen = h.seen("V3Virtual")
+        h.check(seen.none { it.place.startsWith("chest|") }, "filed under the chest: $seen")
+    }
+
+    // The star on a slot and the gold dot in the list read the same mark.
+    private fun v3MarkersMatchTheList(h: Harness) = h.scenario("v3: markers match the list") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.0", h.box("V3MarkA", h.uniqueFill()))
+        h.put("hotbar.1", h.box("V3MarkB", h.uniqueFill()))
+        h.put("hotbar.2", h.box("V3MarkP", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.markInHand(0)
+        h.openAt(a)
+        h.check(h.markerNames() == listOf("V3MarkA"), "in inventory: ${h.markerNames()}")
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0), h.menuSlotOfInventory(1)))
+        h.ctx.waitTicks(10)
+        h.check(h.markerNames() == listOf("V3MarkA"), "in the chest: ${h.markerNames()}")
+        h.check(h.seen("V3MarkA").all { it.marked } && h.seen("V3MarkB").none { it.marked }, "list: ${h.seen("V3MarkA")} ${h.seen("V3MarkB")}")
+        h.closeScreen()
+        // Marked from the placed box's own screen, it stays marked once picked up.
+        h.placeFromHotbar(2, BlockPos(a.x - 1, a.y - 1, a.z + 2))
+        val at = h.awaitSeen("V3MarkP") { s -> s.any { it.place.startsWith("placed|") } }.firstOrNull()
+            ?.place?.split('|')?.drop(2)?.map { it.toInt() }
+        h.check(at != null, "not placed: ${h.seen("V3MarkP")}")
+        if (at == null) return@scenario
+        h.openExact(BlockPos(at[0], at[1], at[2]))
+        h.ctx.waitTicks(10)
+        h.pressToggle()
+        h.closeScreen()
+        h.check(h.seen("V3MarkP").all { it.marked }, "placed, after the key: ${h.seen("V3MarkP")}")
+        h.cmd("setblock ${at[0]} ${at[1]} ${at[2]} minecraft:air destroy")
+        h.awaitSeen("V3MarkP") { s -> s.any { it.place.startsWith("ground|") } }
+        h.cmd("tp Player0 @e[type=item,limit=1,sort=nearest]")
+        val back = h.awaitSeen("V3MarkP") { s -> s.map { it.place } == listOf("inv") }
+        h.check(back.map { it.place } == listOf("inv") && back.all { it.marked }, "picked up: $back")
+        val star = h.ctx.computeOnClient<Boolean, RuntimeException> { mc ->
+            val inv = mc.player!!.inventory
+            val i = (0 until inv.containerSize).firstOrNull { inv.getItem(it).hoverName.string == "V3MarkP" }
+            i != null && dev.matt.wtf.client.WTFClient.isHotbarSlotHappy(i)
+        }
+        h.check(star, "hotbar star missing")
+    }
+
+    // Identical twins, one marked: the star stays on that one through moves.
+    private fun v3TwinMarks(h: Harness) = h.scenario("v3: one twin marked, the star follows it") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        val twin = h.box("V3Twin2", h.uniqueFill())
+        h.put("hotbar.0", twin)
+        h.put("hotbar.1", twin)
+        h.ctx.waitTicks(20)
+        h.markInHand(0)
+        h.openAt(a)
+        val inv0 = h.menuSlotOfInventory(0); val inv1 = h.menuSlotOfInventory(1)
+        fun stars() = h.ctx.computeOnClient<List<Int>, RuntimeException> { mc ->
+            mc.player!!.containerMenu.slots.filter { dev.matt.wtf.client.BoxObserver.isMarked(it) }.map { it.index }
+        }
+        // Lag-proof: wait for the expected stars, up to ~5 s.
+        fun starsBe(want: List<Int>): List<Int> {
+            repeat(50) { if (stars() == want) return want; h.ctx.waitTicks(2) }
+            return stars()
+        }
+        h.check(starsBe(listOf(inv0)) == listOf(inv0), "start: ${stars()} want [$inv0]")
+        h.quickMoveAll(listOf(inv1)) // the unmarked twin goes in
+        h.ctx.waitTicks(30)
+        h.check(stars() == listOf(inv0), "after moving the unmarked one: ${stars()}")
+        h.quickMoveAll(listOf(inv0)) // now the marked one
+        val c1 = h.menuSlotOfContainer(1)
+        h.check(starsBe(listOf(c1)) == listOf(c1), "after moving the marked one: ${stars()} want [$c1]")
+        val rows = h.seen("V3Twin2").map { it.marked }.sorted()
+        h.check(rows == listOf(false, true), "list: ${h.seen("V3Twin2")}")
+        h.closeScreen()
+    }
+
+    // A Q-dropped box lies on the ground, not in "not seen lately"; picking
+    // it back up is a move home.
+    private fun v3DropAndPickUp(h: Harness) = h.scenario("v3: a dropped box is on the ground, then back") {
+        h.area()
+        h.put("hotbar.0", h.box("V3Drop", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.select(0)
+        h.ctx.runOnClient<RuntimeException> { it.player!!.drop(true) }
+        h.ctx.waitTicks(35) // thrown out of reach; covers 1 s of lag
+        h.check(h.seen("V3Drop").map { it.place.substringBefore('|') } == listOf("ground"), "dropped: ${h.seen("V3Drop")} lost ${h.lost("V3Drop")}")
+        h.cmd("tp Player0 @e[type=item,limit=1,sort=nearest]")
+        h.ctx.waitTicks(60)
+        h.check(h.seen("V3Drop").map { it.place } == listOf("inv"), "picked up: ${h.seen("V3Drop")} lost ${h.lost("V3Drop")}")
+    }
+
+    // Dying spills the inventory: the boxes are on the ground where you died.
+    private fun v3DeathDrops(h: Harness) = h.scenario("v3: boxes dropped on death are on the ground") {
+        h.area()
+        h.cmd("gamerule keep_inventory false")
+        h.put("hotbar.0", h.box("V3Death", h.uniqueFill()))
+        h.awaitSeen("V3Death") { s -> s.any { it.place == "inv" } }
+        h.cmd("kill Player0")
+        val seen = h.awaitSeen("V3Death") { s -> s.any { it.place.startsWith("ground|") } }
+        h.ctx.runOnClient<RuntimeException> { it.player!!.respawn(); it.gui.setScreen(null) }
+        h.ctx.waitTicks(20)
+        h.cmd("kill @e[type=item]")
+        h.check(seen.map { it.place.substringBefore('|') } == listOf("ground"), "after death: $seen lost ${h.lost("V3Death")}")
+    }
+
+    private fun v3AcrossRelog(h: Harness, relog: (() -> Unit) -> Unit) = h.scenario("v3: what was seen survives a relog") {
+        val a = h.area()
+        h.cmd("setblock ${a.x} ${a.y} ${a.z} minecraft:chest")
+        h.put("hotbar.0", h.box("V3Relog", h.uniqueFill()))
+        h.ctx.waitTicks(20)
+        h.markInHand(0)
+        h.openAt(a)
+        h.quickMoveAll(listOf(h.menuSlotOfInventory(0)))
+        h.closeScreen()
+        h.ctx.waitTicks(10)
+        val before = h.seen("V3Relog")
+        relog {}
+        val after = h.seen("V3Relog")
+        h.check(after == before && after.size == 1 && after[0].marked, "before $before, after $after")
+        val icon = h.ctx.computeOnClient<Boolean, RuntimeException> { _ ->
+            val s = dev.matt.wtf.client.BoxObserver.sightings.all().first { it.sig.name == "V3Relog" }.sig
+            dev.matt.wtf.client.BoxObserver.contentsOf(s).any { !it.isEmpty }
+        }
+        h.check(icon, "contents not restored after the relog")
     }
 
     // Not a check: screenshots of the mod's UI for design work.
@@ -100,12 +376,19 @@ class WtfScenarios : FabricClientGameTest {
         h.quickMoveAll(listOf(h.menuSlotOfInventory(3), h.menuSlotOfInventory(4)))
         h.ctx.takeScreenshot("ui-chest")
         h.closeScreen()
+        h.cmd("tp Player0 ~ ~ ~ ~ -70") // bright sky behind the see-through shots
         h.ctx.waitTicks(40)
         h.ctx.runOnClient<RuntimeException> { mc ->
-            mc.setScreenAndShow(dev.matt.wtf.client.ShulkerGridScreen(dev.matt.wtf.client.WTFClient.resolveHappyShulkers()))
+            mc.setScreenAndShow(dev.matt.wtf.client.BoxListScreen())
         }
         h.ctx.waitTicks(20)
         h.ctx.takeScreenshot("ui-grid")
+        for (level in listOf(0.5f, 1f)) {
+            h.ctx.runOnClient<RuntimeException> { dev.matt.wtf.client.WTFClient.setSeeThrough(level, save = false) }
+            h.ctx.waitTicks(5)
+            h.ctx.takeScreenshot("ui-grid-seethrough-${(level * 100).toInt()}")
+        }
+        h.ctx.runOnClient<RuntimeException> { dev.matt.wtf.client.WTFClient.setSeeThrough(0f, save = false) }
         h.ctx.runOnClient<RuntimeException> { mc -> mc.setScreenAndShow(net.minecraft.client.gui.screens.inventory.InventoryScreen(mc.player!!)) }
         h.ctx.waitTicks(20)
         h.ctx.takeScreenshot("ui-inventory")
@@ -1068,3 +1351,5 @@ class WtfScenarios : FabricClientGameTest {
     @Suppress("unused")
     private fun onServer(h: Harness, f: (MinecraftServer) -> Unit) = h.server.runOnServer<RuntimeException> { f(it) }
 }
+
+private const val GOLDEN_HASH = "42aea73a31c3f11fd202424f"

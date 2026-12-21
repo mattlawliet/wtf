@@ -410,12 +410,14 @@ object WTFClient : ClientModInitializer {
     private var closeHandlerScreen: Screen? = null
 
     private var openShulkerKey: String? = null
-    private var openChestPos: BlockPos? = null
+    internal var openChestPos: BlockPos? = null
+        private set
     private var openChestScreenTick: Int = 0
     // Ender chest is a per-player inventory, not a place - contents are
     // identical regardless of which physical ender chest was opened. Tracked
     // with state="enderchest" (own section), dim/coords unused/empty.
-    private var openChestIsEnderChest: Boolean = false
+    internal var openChestIsEnderChest: Boolean = false
+        private set
     private var openChestInvSnapshot: MutableMap<String, InventorySnapshotEntry>? = null
 
     data class InventorySnapshotEntry(
@@ -1060,7 +1062,7 @@ object WTFClient : ClientModInitializer {
     // Vanilla reserves container id 0 for the player's own menu and gives every
     // server-opened container a non-zero id, so that is the whole test. It also
     // excludes the creative inventory, which is that same menu underneath.
-    private fun isWorldContainer(screen: Any): Boolean {
+    internal fun isWorldContainer(screen: Any): Boolean {
         val menu = (screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>)?.menu
             ?: return false
         return menu.containerId != 0
@@ -1690,7 +1692,10 @@ object WTFClient : ClientModInitializer {
     data class UiSettings(
         val previewBlur: Boolean = true,
         val showMatchPercent: Boolean = true,
-        val itemGlow: Boolean = true
+        val itemGlow: Boolean = true,
+        // 3.0: how much of the world shows through the box list, 0..1.
+        // 0 = solid panels over vanilla blur; above 0 = no blur, fainter panels.
+        val seeThrough: Float = 0f
     )
 
     // Active "Locate" target set by the grid screen's Locate button. pos is
@@ -1814,9 +1819,13 @@ object WTFClient : ClientModInitializer {
 
     private var uiSettings = UiSettings()
     var toggleHappyKeyBinding: net.minecraft.client.KeyMapping? = null
+    var locateKeyBinding: net.minecraft.client.KeyMapping? = null
 
-    fun getToggleHappyKeyDisplayName(): String? {
-        val kb = toggleHappyKeyBinding ?: return null
+    fun getToggleHappyKeyDisplayName(): String? = keyDisplayName(toggleHappyKeyBinding)
+
+    /** null when unbound: the UI then leaves that hint out. */
+    fun keyDisplayName(kb: net.minecraft.client.KeyMapping?): String? {
+        if (kb == null || kb.isUnbound) return null
         val s = kb.saveString()
         if (s == "NONE" || s.isEmpty()) return null
         return try { InputConstants.getKey(s).displayName.string } catch (_: Exception) { null }
@@ -1842,6 +1851,47 @@ object WTFClient : ClientModInitializer {
         file.parentFile.mkdirs()
         file.writeText(gson.toJson(uiSettings))
     }
+
+    fun getSeeThrough(): Float = uiSettings.seeThrough
+
+    /** save=false while dragging, so the file is written once on release. */
+    fun setSeeThrough(value: Float, save: Boolean = true) {
+        uiSettings = uiSettings.copy(seeThrough = value.coerceIn(0f, 1f))
+        if (save) saveUiSettings()
+    }
+
+    // 3.0 locate: a place, not a record. id only has to differ per target so
+    // pressing Locate twice on the same box toggles it off.
+    fun locateAt(id: String, dim: String, pos: BlockPos?) {
+        locateTarget = if (locateTarget?.uuid == id) null else LocateTarget(id, dim, pos, tickCounter)
+    }
+
+    // ---- 3.0 hooks for BoxObserver ----
+
+    /** config/wtf/<server>/, null outside a world. */
+    internal fun worldDir(): File? = getWorldId()?.let { getConfigFile(it).parentFile }
+
+    /** The placed box just opened: the recorded click, else the crosshair. */
+    internal fun usedShulkerPos(level: Level): BlockPos? {
+        val used = lastUsedBlockPos?.takeIf { tickCounter - lastUsedBlockTick <= USED_BLOCK_TTL }
+        val pos = used ?: (Minecraft.getInstance().hitResult as? BlockHitResult)?.blockPos ?: return null
+        return pos.takeIf { level.getBlockEntity(it) is net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity }
+    }
+
+    /** 2.x marks as 3.0 looks. 2.x stored unnamed boxes as "Shulker Box". */
+    // 2.x marked boxes rebuilt as stacks, so 3.0 can sign them its own way.
+    // Ones 2.x never saw inside are skipped: their look is unknown.
+    internal fun legacyMarkStacks(): List<ItemStack> = trackedShulkers.values.filter { it.happy }.mapNotNull { e ->
+        val items = e.cachedContents?.let { runCatching { deserializeNbtToItems(it) }.getOrNull() } ?: return@mapNotNull null
+        val item = BuiltInRegistries.ITEM.getOptional(Identifier.parse(e.type)).orElse(null) ?: return@mapNotNull null
+        ItemStack(item).apply {
+            set(DataComponents.CONTAINER, net.minecraft.world.item.component.ItemContainerContents.fromItems(items))
+            if (e.name != "Shulker Box" && e.name.isNotEmpty()) set(DataComponents.CUSTOM_NAME, Component.literal(e.name))
+        }
+    }
+
+    internal fun encodeStack(stack: ItemStack): ByteArray? = serializeItemListToNbt(listOf(stack))
+    internal fun decodeStack(data: ByteArray): ItemStack = deserializeNbtToItems(data).first()
 
     fun isPreviewBlurEnabled(): Boolean = uiSettings.previewBlur
 
@@ -1911,6 +1961,12 @@ object WTFClient : ClientModInitializer {
         toggleHappyKeyBinding = toggleHappyKeyBindingLocal
         KeyMappingHelper.registerKeyMapping(toggleHappyKeyBindingLocal)
 
+        // Box list: locate the selected box. Enter by default, rebindable like
+        // every other key the mod uses.
+        locateKeyBinding = net.minecraft.client.KeyMapping(
+            "key.wtf.locate", InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER, category
+        ).also { KeyMappingHelper.registerKeyMapping(it) }
+
         // KeyMapping.click()/isDown are never updated while any Screen is open
         // (Minecraft's KeyboardHandler returns early for non-debug keys in that
         // case), so the toggle needs to hook the screen's raw key events directly
@@ -1929,8 +1985,7 @@ object WTFClient : ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
             while (keyBinding.consumeClick()) {
-                val entries = resolveHappyShulkers()
-                client.setScreenAndShow(ShulkerGridScreen(entries))
+                client.setScreenAndShow(BoxListScreen())
             }
 
             while (toggleHappyKeyBinding?.consumeClick() == true) {
@@ -1940,6 +1995,7 @@ object WTFClient : ClientModInitializer {
             val player = client.player ?: return@register
             val level = client.level ?: return@register
             tickCounter++
+            BoxObserver.tick(client)
 
             // Normal clear is "player hovered the highlighted slot." expireAtTick
             // defaults to a 20min safety net (long walk to a far-off box without
@@ -2465,6 +2521,7 @@ object WTFClient : ClientModInitializer {
 
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
             load()
+            BoxObserver.load()
             // Without this, repairSlotUUIDs/onMenuClickPost stay dead until the
             // player opens some screen this session (ledgerMenuId starts at a
             // sentinel that never matches the player's own default inventory
@@ -2521,6 +2578,8 @@ object WTFClient : ClientModInitializer {
         }
 
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
+            BoxObserver.save()
+            BoxObserver.reset()
             // Everything world-scoped goes through resetWorldState(). Leaving any
             // of it populated leaks one server's identities into the next - e.g. a
             // stale locateTarget whose dimension id happens to match makes the
@@ -2815,7 +2874,8 @@ object WTFClient : ClientModInitializer {
     // Gameplay-screen hotbar has no open menu/slotLedger to fall back on. It
     // used to trust the live stamp alone, which is exactly the path the server
     // wipes; it reads the per-tick cache now.
-    fun isHotbarSlotHappy(slotIndex: Int): Boolean = isPlayerSlotMarked(slotIndex)
+    fun isHotbarSlotHappy(slotIndex: Int): Boolean =
+        Minecraft.getInstance().player?.inventory?.getItem(slotIndex)?.let { BoxObserver.isMarkedInInventory(slotIndex, it) } == true
 
     fun isMarkerIconNone(): Boolean = markerIcon == "none"
 
@@ -2840,53 +2900,24 @@ object WTFClient : ClientModInitializer {
         if (stripped > 0) scanQueued = true
     }
 
+    private fun drawMarker(graphics: GuiGraphicsExtractor, font: net.minecraft.client.gui.Font, x: Int, y: Int) {
+        val pose = graphics.pose()
+        pose.pushMatrix()
+        pose.translate(x + 10f, y - 1f)
+        pose.scale(0.6f)
+        graphics.text(font, markerIcon, 0, 0, getMarkerColor(), true)
+        pose.popMatrix()
+    }
+
     private fun renderHappyMarkers(screen: Screen, graphics: GuiGraphicsExtractor) {
         if (markerIcon == "none") return
         val container = screen as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*> ?: return
         val accessor = screen as AbstractContainerScreenAccessor
         val font = Minecraft.getInstance().font
-        // A wtf:uuid stamp can end up duplicated onto more than one physical
-        // stack (e.g. same-contentHash boxes repeatedly re-resolving to the
-        // same tracked entry on scan). Underlying dedup should prevent this,
-        // but render is the last line of defense against showing the marker
-        // on a whole bunch of slots at once for one identity - only the first
-        // slot holding a given uuid this frame gets to show it.
-        val shownThisFrame = mutableSetOf<String>()
-        val player = Minecraft.getInstance().player
+        // The list and the markers read one thing: the 3.0 mark of what the
+        // stack looks like. Twins look alike and share it, in both places.
         for (slot in container.menu.slots) {
-            val stack = slot.item
-            // Player-inventory slots go through the per-tick cache, which still
-            // knows the box after a resync has stripped its stamp. Container
-            // slots keep the stamp/slotLedger path - the ledger covers them, and
-            // it is keyed in the container's own index space.
-            val marked = if (player != null && slot.container === player.inventory) {
-                isPlayerSlotMarked(playerSlotIndexOf(player, slot))
-            } else {
-                isMenuSlotMarked(slot.index)
-            }
-            if (!marked) continue
-            val stampUUID = getItemUUID(stack)
-            val uuid = stampUUID ?: slotLedger[ledgerPosKey(slot.index)]
-            if (uuid != null && !shownThisFrame.add(uuid)) {
-                // Hiding the icon alone leaves the literal duplicate stamp in
-                // place - the surplus stack and the "real" owner both still
-                // point at the SAME tracked entry, so toggling either one
-                // toggles both forever. The fix is to strip the surplus stamp,
-                // but render runs at frame rate: doing it here made the
-                // strip -> rescan -> re-stamp -> strip loop run as fast as the
-                // GPU could go. Just flag it; the tick handler owns the repair.
-                if (stampUUID != null) dupStampPending = true
-                else if (debugVerbose) log("render: slot=${slot.index} uuid=${uuid.take(8)} SKIPPED (duplicate this frame, ledger-only)")
-                continue
-            }
-            val x = accessor.leftPos + slot.x
-            val y = accessor.topPos + slot.y
-            val pose = graphics.pose()
-            pose.pushMatrix()
-            pose.translate(x + 10f, y - 1f)
-            pose.scale(0.6f)
-            graphics.text(font, markerIcon, 0, 0, getMarkerColor(), true)
-            pose.popMatrix()
+            if (BoxObserver.isMarked(slot)) drawMarker(graphics, font, accessor.leftPos + slot.x, accessor.topPos + slot.y)
         }
 
         renderCarriedMarker(graphics, container, font)
@@ -2902,7 +2933,7 @@ object WTFClient : ClientModInitializer {
         container: net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>,
         font: net.minecraft.client.gui.Font
     ) {
-        if (!markedCarried || container.menu.carried.isEmpty) return
+        if (!BoxObserver.isCarriedMarked(container.menu.carried)) return
         val mc = Minecraft.getInstance()
         val window = mc.window
         if (window.screenWidth == 0 || window.screenHeight == 0) return
@@ -3011,7 +3042,7 @@ object WTFClient : ClientModInitializer {
         locateTarget?.let { if (it.uuid == currentKey) it.expireAtTick = tickCounter + LOCATE_FOUND_DECAY_TICKS }
 
         val currentEntry = currentKey?.let { trackedShulkers[it] }
-        val isHappy = currentEntry?.happy ?: false
+        val isHappy = BoxObserver.openPlacedMarked() ?: currentEntry?.happy ?: false
 
         if (currentKey != null) {
             val entry = trackedShulkers[currentKey]!!
@@ -3055,7 +3086,11 @@ object WTFClient : ClientModInitializer {
             }
 
             val entry = trackedShulkers[finalUUID]
-            val newHappy = !(entry?.happy ?: false)
+            // 3.0 owns the mark; 2.x is kept in step until it is removed.
+            val newHappy = BoxObserver.toggleOpenPlaced() ?: run {
+                notify("§cshulker not yet tracked§f - wait a moment")
+                return@builder
+            }
             
             if (entry == null) {
                 val newCached = chooseRicherCache(
@@ -3619,6 +3654,7 @@ object WTFClient : ClientModInitializer {
     fun onShulkerPlaced(player: Player, pos: BlockPos, hand: InteractionHand, stack: ItemStack) {
         if (!player.level().isClientSide) return
         if (stack.isEmpty || !isShulkerItem(stack)) return
+        BoxObserver.placed(player.level(), pos, stack)
 
         val type = BuiltInRegistries.ITEM.getKey(stack.item).toString()
         val hash = fingerprintFromItem(stack) ?: ""
@@ -3813,7 +3849,7 @@ object WTFClient : ClientModInitializer {
     // on all of them and they toggle as a unit. Boxes with contents never stack
     // even with stacking mods enabled, so a real tracked box is always count==1;
     // only empty boxes can stack, and those carry no distinguishing identity.
-    private fun isTrackableShulker(stack: ItemStack): Boolean =
+    internal fun isTrackableShulker(stack: ItemStack): Boolean =
         isShulkerItem(stack) && stack.count == 1
 
     // Reused rather than re-obtained per call: getInstance does a provider
@@ -3873,7 +3909,7 @@ object WTFClient : ClientModInitializer {
     // inherit the previous box's tail.
     private val fingerprintScratch: NonNullList<ItemStack> = NonNullList.withSize(SHULKER_SLOTS, ItemStack.EMPTY)
 
-    private fun fingerprintFromItem(stack: ItemStack): String? {
+    internal fun fingerprintFromItem(stack: ItemStack): String? {
         if (!isShulkerItem(stack)) return null
         val container = stack.get(DataComponents.CONTAINER)
         val items = fingerprintScratch
@@ -4351,9 +4387,13 @@ object WTFClient : ClientModInitializer {
                 return
             }
             val entry = trackedShulkers[key]
-            val newHappy = !(entry?.happy ?: false)
             if (entry == null) {
                 notify("§cshulker entry missing§f")
+                return
+            }
+            // 3.0 owns the mark; 2.x is kept in step until it is removed.
+            val newHappy = BoxObserver.toggleOpenPlaced() ?: run {
+                notify("§cshulker not yet tracked§f - wait a moment")
                 return
             }
             entry.happy = newHappy
@@ -4406,6 +4446,10 @@ object WTFClient : ClientModInitializer {
         // is inherently ambiguous. Allow empties only once they're named.
         if (contentHash == genericEmptyHash(shulkerType)) {
             notify("§ccan't mark an empty unnamed box§f - name it or add contents first")
+            return
+        }
+        val v3Marked = BoxObserver.toggle(slot) ?: run {
+            notify("§cbox not tracked yet§f - try again in a moment")
             return
         }
         val cachedNbt = serializeShulkerContents(stack)
@@ -4483,7 +4527,7 @@ object WTFClient : ClientModInitializer {
         }
 
         val entry = trackedShulkers[uuid]
-        val newHappy = !(entry?.happy ?: false)
+        val newHappy = v3Marked // 3.0 owns the mark
         if (entry == null) {
             val state = if (!isExternal) "inv" else if (openChestIsEnderChest) "enderchest" else "ex-inv"
             trackedShulkers[uuid] = ShulkerState(
