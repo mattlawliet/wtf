@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.0-alpha.2
+
+A rework of how boxes are tracked and listed.
+
+- **Tracking by what is seen.** Each container, ender chest, placed box and
+  the ground is believed as last seen; a box leaving one place and turning up
+  in another within two seconds is the same box. Boxes survive a restart.
+- **Marks belong to one box**, so identical twins can differ.
+- **New box list**: "With you" and "In the world" sections, block icons and
+  positions, a placed box as one row, scrollbar, see-through slider with text
+  readable on light backgrounds, Google Sans Code font. **Delete** is back.
+- **2.x records import** where 2.x last saw each box, and are removed from
+  `moods.json` as 3.0 sees each box for itself.
+- **Single-player worlds are kept by save folder**, so two worlds with the
+  same name no longer share boxes.
+- **No more `wtf:uuid` tag** written on items.
+
 ## 2.4.3
 
 - **Screens opened by commands no longer get filed under the chest you are
