@@ -566,7 +566,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         val confirming = pendingDelete == row.first
         button(if (confirming) "Click again to delete" else "Delete", false, true) {
             if (confirming) {
-                BoxObserver.sightings.forget(row.first); BoxObserver.save(); pendingDelete = null; selected = null
+                BoxObserver.forget(row.first); pendingDelete = null; selected = null
                 // The compass pointed at this place: stop once nothing is left there.
                 val k = key(gr.place)
                 val left = gr.place?.let { BoxObserver.sightings.at(it) } ?: BoxObserver.sightings.notSeenLately()

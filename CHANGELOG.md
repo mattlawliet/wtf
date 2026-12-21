@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0-alpha.3
+
+- **A deleted box that is still there comes back** the next time it is seen,
+  unmarked, instead of staying gone until its place changed.
+- **Marking an open placed box always works.** The ☺/☹ button and the mark
+  key read only the 3.0 mark; a leftover 2.x "happy" flag no longer shows a
+  box as marked or blocks the key with "not yet tracked".
+- Deleting the located box stops the compass.
+
 ## 3.0.0-alpha.2
 
 A rework of how boxes are tracked and listed.

@@ -3060,7 +3060,7 @@ object WTFClient : ClientModInitializer {
         locateTarget?.let { if (it.uuid == currentKey) it.expireAtTick = tickCounter + LOCATE_FOUND_DECAY_TICKS }
 
         val currentEntry = currentKey?.let { trackedShulkers[it] }
-        val isHappy = BoxObserver.openPlacedMarked() ?: currentEntry?.happy ?: false
+        val isHappy = BoxObserver.openPlacedMarked() ?: false // 3.0 owns the mark
 
         if (currentKey != null) {
             val entry = trackedShulkers[currentKey]!!
@@ -3080,7 +3080,7 @@ object WTFClient : ClientModInitializer {
             // Re-fingerprint at click time: the container may have been empty at
             // handleShulkerScreen time (pre-sync) but is populated by click time.
             val currentHash = fingerprintContainer(container, shulkerType, be?.components()?.get(DataComponents.CUSTOM_NAME))
-            val currentlyHappy = trackedShulkers[currentKey]?.happy ?: false
+            val currentlyHappy = BoxObserver.openPlacedMarked() == true
             // Empty, unnamed boxes share the generic hash and can't be tracked
             // unambiguously - allow them only once named (unless already marked).
             if (!currentlyHappy && currentHash == genericEmptyHash(shulkerType)) {
@@ -3094,7 +3094,7 @@ object WTFClient : ClientModInitializer {
             val entry = trackedShulkers[finalUUID]
             // 3.0 owns the mark; 2.x is kept in step until it is removed.
             val newHappy = BoxObserver.toggleOpenPlaced() ?: run {
-                notify("§cshulker not yet tracked§f - wait a moment")
+                notify("§cbox not seen yet§f - try again in a moment")
                 return@builder
             }
             
@@ -4400,19 +4400,14 @@ object WTFClient : ClientModInitializer {
         // When a placed shulker block is open, the keybind should toggle the
         // block itself - not whatever content slot the cursor happens to hover.
         if (screen is ShulkerBoxScreen) {
-            val key = openShulkerKey
-            if (key == null) {
-                notify("§cshulker not yet tracked§f - use the button or wait a moment")
-                return
-            }
-            val entry = trackedShulkers[key]
-            if (entry == null) {
-                notify("§cshulker entry missing§f")
-                return
-            }
-            // 3.0 owns the mark; 2.x is kept in step until it is removed.
+            // 3.0 owns the mark; a 2.x entry, if any, is kept in step.
             val newHappy = BoxObserver.toggleOpenPlaced() ?: run {
-                notify("§cshulker not yet tracked§f - wait a moment")
+                notify("§cbox not seen yet§f - try again in a moment")
+                return
+            }
+            val name = screen.title.string
+            val entry = openShulkerKey?.let { trackedShulkers[it] } ?: run {
+                notify(if (newHappy) "§a${getMarkerIcon()}§f marked: §e$name§f" else "§7☹§f unmarked: §e$name§f")
                 return
             }
             entry.happy = newHappy

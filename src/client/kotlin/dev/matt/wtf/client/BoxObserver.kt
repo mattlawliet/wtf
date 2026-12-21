@@ -112,7 +112,17 @@ object BoxObserver {
     fun openPlacedMarked(): Boolean? = sightings.at(shulkerPlace ?: return null).firstOrNull()?.marked
 
     /** Flips the open placed box's mark; its new state, or null if not seen yet. */
-    fun toggleOpenPlaced(): Boolean? = sightings.toggleAt(shulkerPlace ?: return null, 0)
+    fun toggleOpenPlaced(): Boolean? {
+        Minecraft.getInstance().let { poll(it) } // a just-deleted box is seen again first
+        return sightings.toggleAt(shulkerPlace ?: return null, 0)
+    }
+
+    /** Deletes a box from the list. If it is still there, the next look brings it back unmarked. */
+    fun forget(s: Sighting) {
+        sightings.forget(s)
+        lastObserved.remove(s.place)
+        save()
+    }
 
     fun reset() {
         sightings.restore(emptyList(), emptyList())
