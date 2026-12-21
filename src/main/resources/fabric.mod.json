@@ -27,6 +27,12 @@
 				"value": "dev.matt.wtf.client.WTFClient",
 				"adapter": "kotlin"
 			}
+		],
+		"modmenu": [
+			{
+				"value": "dev.matt.wtf.client.WtfModMenu",
+				"adapter": "kotlin"
+			}
 		]
 	},
 	"mixins": [

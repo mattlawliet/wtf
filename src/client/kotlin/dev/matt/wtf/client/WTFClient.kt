@@ -1699,7 +1699,9 @@ object WTFClient : ClientModInitializer {
         val itemGlow: Boolean = true,
         // 3.0: how much of the world shows through the box list, 0..1.
         // 0 = solid panels over vanilla blur; above 0 = no blur, fainter panels.
-        val seeThrough: Float = 0f
+        val seeThrough: Float = 0f,
+        // 3.0: list every box seen, not just marked ones.
+        val showAllBoxes: Boolean = false
     )
 
     // Active "Locate" target set by the grid screen's Locate button. pos is
@@ -1863,6 +1865,9 @@ object WTFClient : ClientModInitializer {
         uiSettings = uiSettings.copy(seeThrough = value.coerceIn(0f, 1f))
         if (save) saveUiSettings()
     }
+
+    fun getShowAllBoxes(): Boolean = uiSettings.showAllBoxes
+    fun setShowAllBoxes(value: Boolean) { uiSettings = uiSettings.copy(showAllBoxes = value); saveUiSettings() }
 
     // 3.0 locate: a place, not a record. id only has to differ per target so
     // pressing Locate twice on the same box toggles it off.

@@ -156,8 +156,11 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
             val (dim, pos) = posOf(p) ?: return@groupSightings null
             if (dim != here || player == null) null else pos.distToCenterSqr(player.position())
         }
-        if (query.isEmpty()) return all
-        return all.mapNotNull { g -> g.copy(rows = g.rows.filter { matches(it.sig) }).takeIf { it.rows.isNotEmpty() } }
+        val all2 = WTFClient.getShowAllBoxes()
+        if (query.isEmpty() && all2) return all
+        return all.mapNotNull { g ->
+            g.copy(rows = g.rows.filter { (all2 || it.first.marked) && matches(it.sig) }).takeIf { it.rows.isNotEmpty() }
+        }
     }
 
     private fun posOf(p: Place?): Pair<String, BlockPos>? = when (p) {
@@ -286,8 +289,10 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         g.outline(field.x - 4, y0 + 4, field.width + 6, TOP_H - 8, LINE)
         // EditBox hides its own hint while focused, and this one always is.
         if (field.value.isEmpty()) g.text(font, "Search boxes or items…", field.x, field.y, FAINT, false)
-        val total = BoxObserver.sightings.all().size
-        val countText = "$total box" + if (total == 1) "" else "es"
+        val seen = BoxObserver.sightings.all()
+        val everySeen = WTFClient.getShowAllBoxes()
+        val total = if (everySeen) seen.size else seen.count { it.marked }
+        val countText = if (everySeen) "$total box" + (if (total == 1) "" else "es") else "$total marked"
         sliderX0 = x1 - 8 - SLIDER_W; sliderX1 = x1 - 8
         val iconX = sliderX0 - 11
         g.text(font, "◐", iconX, y0 + 6, if (see > 0f) ACCENT else DIM, false)
@@ -395,7 +400,11 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
             y += 2
         }
         if (gs.isEmpty()) {
-            val msg = if (query.isEmpty()) "No boxes seen yet. Open a chest." else "Nothing matches."
+            val msg = when {
+                query.isNotEmpty() -> "Nothing matches."
+                !WTFClient.getShowAllBoxes() && BoxObserver.sightings.all().isNotEmpty() -> "No marked boxes yet."
+                else -> "No boxes seen yet. Open a chest."
+            }
             txt(g, msg, lx + 10, ly + 8, FAINT)
         }
         g.disableScissor()

@@ -82,6 +82,9 @@ dependencies {
 	implementation("net.fabricmc.fabric-api:fabric-api:${providers.gradleProperty("fabric_api_version").get()}")
 	implementation("net.fabricmc:fabric-language-kotlin:${providers.gradleProperty("fabric_kotlin_version").get()}")
 
+	compileOnly("maven.modrinth:modmenu:20.0.5")
+	localRuntime("maven.modrinth:modmenu:20.0.5")
+
 	testImplementation(kotlin("test"))
 
 	// Sodium has no 26.2 build yet; re-enable when one ships.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-alpha.4
+
+- **The box list shows marked boxes only**, like 2.x. Every box seen is still
+  tracked, so a box you mark later is found at once.
+- **Mod Menu config**: "Box list: Marked only / All seen" switches the list
+  to every box seen.
+
 ## 3.0.0-alpha.3
 
 - **A deleted box that is still there comes back** the next time it is seen,
