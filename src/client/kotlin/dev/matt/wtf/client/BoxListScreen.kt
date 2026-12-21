@@ -509,7 +509,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
             Place.Inventory, Place.Ender, Place.Cursor -> title(p)
             else -> title(p).replace("  ", " at ")
         }
-        val slotText = if (gr.place == Place.Cursor || gr.place == null) "" else ", slot ${row.first.slot + 1}"
+        val slotText = if (gr.place == Place.Cursor || gr.place == null || gr.place is Place.Placed) "" else ", slot ${row.first.slot + 1}"
         val twins = if (row.count > 1) " · ×${row.count} here" else ""
         txt(g, "$placeText$slotText$twins", x, y, DIM)
         y += 11
@@ -565,7 +565,14 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         // Second click confirms, as in 2.x.
         val confirming = pendingDelete == row.first
         button(if (confirming) "Click again to delete" else "Delete", false, true) {
-            if (confirming) { BoxObserver.sightings.forget(row.first); BoxObserver.save(); pendingDelete = null; selected = null }
+            if (confirming) {
+                BoxObserver.sightings.forget(row.first); BoxObserver.save(); pendingDelete = null; selected = null
+                // The compass pointed at this place: stop once nothing is left there.
+                val k = key(gr.place)
+                val left = gr.place?.let { BoxObserver.sightings.at(it) } ?: BoxObserver.sightings.notSeenLately()
+                if (WTFClient.getLocateTarget()?.uuid == "box:$k" && left.isEmpty())
+                    WTFClient.clearLocateTarget()
+            }
             else pendingDelete = row.first
         }
     }
