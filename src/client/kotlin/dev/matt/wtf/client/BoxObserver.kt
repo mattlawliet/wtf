@@ -129,18 +129,10 @@ object BoxObserver {
         val f = File(WTFClient.worldDir() ?: return, "boxes.json")
         file = f
         val loaded = loadNewestSave(f, { c -> runCatching { gson.fromJson(c.readText(), BoxesFile::class.java) }.getOrNull() }, WTFClient::log)
-        if (loaded == null) {
-            // First 3.0 join on this server: bring the 2.x marks over. They
-            // show once the box is seen; there is no 2.x place worth trusting.
-            sightings.pendingMarks += WTFClient.legacyMarkStacks().mapNotNull { sigOf(it) }
-            return
-        }
+        if (loaded == null) return importLegacy()
         // v1 sigs hold per-launch hashes that can never match again: keep nothing.
         val boxes = loaded.value.boxes?.takeIf { it.version >= SAVE_VERSION }
-        if (boxes == null) {
-            sightings.pendingMarks += WTFClient.legacyMarkStacks().mapNotNull { sigOf(it) }
-            return
-        }
+        if (boxes == null) return importLegacy()
         sightings.load(boxes)
         for (s in loaded.value.stacks.orEmpty()) {
             val sig = s.sig ?: continue
@@ -151,6 +143,32 @@ object BoxObserver {
             encoded[sig] = nbt
         }
         lastWritten = null
+    }
+
+    /**
+     * First 3.0 join on this server: take the 2.x boxes where 2.x last saw
+     * them. Seeing a place replaces whatever was imported there, so a stale
+     * 2.x belief lasts only until the player looks. Boxes 2.x had in the
+     * inventory become pending marks: the next poll finds them.
+     */
+    private fun importLegacy() {
+        val seen = LinkedHashMap<Pair<Place, Int>, Sighting>()
+        val lost = ArrayList<Sighting>()
+        val legacy = WTFClient.legacyBoxes()
+        for (b in legacy.sortedBy { it.e.last_update_time.toLongOrNull() ?: 0L }) {
+            val sig = sigOf(b.stack) ?: continue
+            val at = b.e.last_update_time.toLongOrNull() ?: 0L
+            if (b.e.state == "inv") { if (b.e.happy) sightings.pendingMarks += sig; continue }
+            val where = legacyPlace(b.e.state, b.e.dim, b.e.coords, b.e.slotIndex)
+            if (where == null) lost += Sighting(Place.Inventory, 0, sig, at, b.e.happy)
+            else seen[where] = Sighting(where.first, where.second, sig, at, b.e.happy) // newest wins a slot
+        }
+        // 2.x often kept a stale "lost" record of a box it also had somewhere
+        // real; showing both would list the box twice.
+        // ponytail: drops a true lost twin too, rare enough for a one-off import.
+        lost.removeAll { l -> seen.values.any { it.sig == l.sig } }
+        sightings.restore(seen.values.toList(), lost)
+        if (legacy.isNotEmpty()) org.slf4j.LoggerFactory.getLogger("wtf").info("imported 2.x: ${seen.size} placed, ${lost.size} lost, ${sightings.pendingMarks.size} in inventory")
     }
 
     // ponytail: rebuilds the JSON every 5 s and writes only when it differs.

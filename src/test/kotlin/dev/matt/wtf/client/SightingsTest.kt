@@ -189,4 +189,13 @@ class SaveFormatTest {
         // a save from before a field existed loads as empty, not a crash
         Sightings().load(gson.fromJson("{}", SavedBoxes::class.java))
     }
+
+    @Test
+    fun legacyPlacesMapTo3() {
+        assertEquals(Place.Ender to 12, legacyPlace("enderchest", "", "", 12))
+        assertEquals(Place.Placed("minecraft:overworld", 6691, 51, -9172) to 0, legacyPlace("block", "minecraft:overworld", "6691,51,-9172", -1))
+        assertEquals(Place.Container("minecraft:overworld", -12, -60, -7) to 13, legacyPlace("ex-inv", "minecraft:overworld", "-12,-60,-7", 13))
+        assertEquals(null, legacyPlace("ex-inv", "minecraft:overworld", "", 4))
+        assertEquals(null, legacyPlace("item", "minecraft:overworld", "1,2,3", -1))
+    }
 }

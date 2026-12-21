@@ -1878,16 +1878,19 @@ object WTFClient : ClientModInitializer {
         return pos.takeIf { level.getBlockEntity(it) is net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity }
     }
 
-    /** 2.x marks as 3.0 looks. 2.x stored unnamed boxes as "Shulker Box". */
-    // 2.x marked boxes rebuilt as stacks, so 3.0 can sign them its own way.
+    /** A 2.x tracked box: rebuilt stack plus where 2.x last put it. */
+    internal class LegacyBox(val stack: ItemStack, val e: ShulkerState)
+
+    // 2.x boxes rebuilt as stacks, so 3.0 can sign them its own way.
     // Ones 2.x never saw inside are skipped: their look is unknown.
-    internal fun legacyMarkStacks(): List<ItemStack> = trackedShulkers.values.filter { it.happy }.mapNotNull { e ->
+    // 2.x stored unnamed boxes as "Shulker Box".
+    internal fun legacyBoxes(): List<LegacyBox> = trackedShulkers.values.mapNotNull { e ->
         val items = e.cachedContents?.let { runCatching { deserializeNbtToItems(it) }.getOrNull() } ?: return@mapNotNull null
         val item = BuiltInRegistries.ITEM.getOptional(Identifier.parse(e.type)).orElse(null) ?: return@mapNotNull null
-        ItemStack(item).apply {
+        LegacyBox(ItemStack(item).apply {
             set(DataComponents.CONTAINER, net.minecraft.world.item.component.ItemContainerContents.fromItems(items))
             if (e.name != "Shulker Box" && e.name.isNotEmpty()) set(DataComponents.CUSTOM_NAME, Component.literal(e.name))
-        }
+        }, e)
     }
 
     internal fun encodeStack(stack: ItemStack): ByteArray? = serializeItemListToNbt(listOf(stack))

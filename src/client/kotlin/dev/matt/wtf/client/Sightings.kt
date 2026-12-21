@@ -178,6 +178,18 @@ data class SavedBoxes(
     val marks: List<BoxSig>? = null,
 )
 
+/** Where 2.x last put a box, as place and slot; null when 2.x had lost it. */
+fun legacyPlace(state: String, dim: String, coords: String, slot: Int): Pair<Place, Int>? {
+    val c = coords.split(',').mapNotNull { it.trim().toIntOrNull() }.takeIf { it.size == 3 }
+    return when {
+        state == "enderchest" -> Place.Ender to slot.coerceAtLeast(0)
+        state == "block" && c != null -> Place.Placed(dim, c[0], c[1], c[2]) to 0
+        // 2.x "ex-inv" with a block and slot = in that chest; without = lost.
+        state == "ex-inv" && c != null && slot >= 0 -> Place.Container(dim, c[0], c[1], c[2]) to slot
+        else -> null
+    }
+}
+
 fun encodePlace(p: Place): String = when (p) {
     Place.Inventory -> "inv"
     Place.Ender -> "ender"
