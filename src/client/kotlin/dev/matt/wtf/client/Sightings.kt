@@ -103,6 +103,14 @@ class Sightings {
         return replace(s.place, { it == s }) { it.copy(marked = !it.marked) }?.marked
     }
 
+    /** Drops this exact sighting, seen or lost: the player deleted it. */
+    fun forget(s: Sighting) {
+        if (lost.remove(s)) return
+        val list = places[s.place]?.toMutableList() ?: return
+        if (!list.remove(s)) return
+        if (list.isEmpty()) places.remove(s.place) else places[s.place] = list
+    }
+
     fun markedAt(place: Place, slot: Int, sig: BoxSig): Boolean =
         places[place]?.any { it.slot == slot && it.sig == sig && it.marked } == true
 

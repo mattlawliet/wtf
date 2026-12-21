@@ -76,6 +76,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
     private var query = ""
     private val opened = HashMap<String, Boolean>()
     private val showAll = HashSet<String>()
+    private var pendingDelete: Sighting? = null // the box whose Delete was clicked once
     private val foldedSections = HashSet<String>() // "WITH YOU" / "IN THE WORLD" folded shut
     private fun sectionOpen(sec: String?) = sec == null || query.isNotEmpty() || sec !in foldedSections
     // A row is a look plus marked-or-not in one place: twins can split over two rows.
@@ -489,7 +490,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         }
         peek.forEachIndexed { i, it -> small(g, it, x + w - 8 - peekW + i * 11, y + 3, 10) }
 
-        hitList += Hit(x, maxOf(y, clipY), x + w, minOf(y + ROW_H, clipY + clipH)) { selected = idOf(k, row) }
+        hitList += Hit(x, maxOf(y, clipY), x + w, minOf(y + ROW_H, clipY + clipH)) { selected = idOf(k, row); pendingDelete = null }
     }
 
     private fun drawDetail(
@@ -560,6 +561,12 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         button("Locate", true, pos != null) { locate() }
         button(if (marked) "Unmark" else "Mark", false, true) {
             BoxObserver.sightings.toggle(row.first)?.let { now -> selected = selected?.copy(marked = now) }
+        }
+        // Second click confirms, as in 2.x.
+        val confirming = pendingDelete == row.first
+        button(if (confirming) "Click again to delete" else "Delete", false, true) {
+            if (confirming) { BoxObserver.sightings.forget(row.first); BoxObserver.save(); pendingDelete = null; selected = null }
+            else pendingDelete = row.first
         }
     }
 

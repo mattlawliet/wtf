@@ -198,4 +198,18 @@ class SaveFormatTest {
         assertEquals(null, legacyPlace("ex-inv", "minecraft:overworld", "", 4))
         assertEquals(null, legacyPlace("item", "minecraft:overworld", "1,2,3", -1))
     }
+
+    @Test
+    fun forgetDropsOneSightingSeenOrLost() {
+        val sg = Sightings()
+        val a = BoxSig("minecraft:shulker_box", "A", "x")
+        sg.observe(Place.Ender, mapOf(0 to a, 1 to a), 0)
+        sg.forget(sg.at(Place.Ender).first())
+        assertEquals(1, sg.at(Place.Ender).size)
+        sg.observe(Place.Ender, emptyMap(), 10_000)
+        assertEquals(1, sg.notSeenLately().size)
+        sg.forget(sg.notSeenLately().first())
+        assertEquals(0, sg.notSeenLately().size)
+        assertEquals(0, sg.all().size)
+    }
 }
