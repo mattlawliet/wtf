@@ -3075,18 +3075,6 @@ object WTFClient : ClientModInitializer {
             val key = currentKey
             val finalUUID = beUUID ?: key ?: java.util.UUID.randomUUID().toString()
             
-            if (beUUID == null) {
-                val uuidTag = CompoundTag()
-                uuidTag.putString("wtf:uuid", finalUUID)
-                val patch = DataComponentPatch.builder()
-                    .set(DataComponents.CUSTOM_DATA, CustomData.of(uuidTag))
-                    .build()
-                // collectComponents() includes implicit components (CONTAINER);
-                // be.components() doesn't, and applyComponents rebuilds the BE's
-                // itemStacks from the base map - using the cached map wipes the
-                // client-side items until the box is reopened.
-                be?.applyComponents(be.collectComponents(), patch)
-            }
 
             val entry = trackedShulkers[finalUUID]
             // 3.0 owns the mark; 2.x is kept in step until it is removed.
@@ -3690,16 +3678,6 @@ object WTFClient : ClientModInitializer {
         val dimStr = player.level().dimension().identifier().toString()
         val be = player.level().getBlockEntity(pos) as? BaseContainerBlockEntity
         
-        if (be != null) {
-            val uuidTag = CompoundTag()
-            uuidTag.putString("wtf:uuid", finalUUID)
-            val patch = DataComponentPatch.builder()
-                .set(DataComponents.CUSTOM_DATA, CustomData.of(uuidTag))
-                .build()
-            // See happy-button note: base must include implicit CONTAINER or
-            // applyComponents wipes the BE's client-side items.
-            be.applyComponents(be.collectComponents(), patch)
-        }
         
         // The placed stack, not the block: on the client the block entity is
         // empty until the server sends its contents, and hashing it then gave
@@ -4364,14 +4342,11 @@ object WTFClient : ClientModInitializer {
         return stack.copy().also { stripItemUUID(it) }
     }
 
-    private fun injectItemUUID(stack: ItemStack, uuid: String) {
-        val current = stack.get(DataComponents.CUSTOM_DATA) ?: CustomData.EMPTY
-        val tag = current.copyTag()
-        val existing = tagString(tag, "wtf:uuid")
-        if (existing == uuid) return
-        tag.putString("wtf:uuid", uuid)
-        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag))
-    }
+    // 3.0: boxes are never stamped any more - the stamp rode along to the
+    // server in creative and put wtf data on the player's real items. 2.x
+    // identity falls back to content matching; 3.0 tracking never used it.
+    @Suppress("UNUSED_PARAMETER")
+    private fun injectItemUUID(stack: ItemStack, uuid: String) {}
 
     // Toggles the happy tag for whatever shulker box ItemStack the cursor is
     // hovering in any open container screen (player inv or external chest).
