@@ -103,6 +103,10 @@ object WTFClient : ClientModInitializer {
         .registerTypeAdapter(object : com.google.gson.reflect.TypeToken<ByteArray?>() {}.type, byteArrayAdapter)
         .create()
     private val trackedShulkers = HashMap<String, ShulkerState>()
+    // 3.0: the 2.x records as loaded, minus the ones 3.0 has taken over.
+    // moods.json only ever holds these now, so it empties as boxes are seen
+    // and the live 2.x engine can't add copies of its own.
+    private val legacyRecords = HashMap<String, ShulkerState>()
     private val markerIcons = listOf("★", "●", "■", "♦", "▲", "none")
     private val markerColorOptions = listOf(
         "Yellow" to 0xFFFFFF55.toInt(),
@@ -1879,18 +1883,28 @@ object WTFClient : ClientModInitializer {
     }
 
     /** A 2.x tracked box: rebuilt stack plus where 2.x last put it. */
-    internal class LegacyBox(val stack: ItemStack, val e: ShulkerState)
+    internal class LegacyBox(val id: String, val stack: ItemStack, val e: ShulkerState)
 
     // 2.x boxes rebuilt as stacks, so 3.0 can sign them its own way.
     // Ones 2.x never saw inside are skipped: their look is unknown.
     // 2.x stored unnamed boxes as "Shulker Box".
-    internal fun legacyBoxes(): List<LegacyBox> = trackedShulkers.values.mapNotNull { e ->
+    internal fun legacyBoxes(): List<LegacyBox> = legacyRecords.mapNotNull { (id, e) ->
         val items = e.cachedContents?.let { runCatching { deserializeNbtToItems(it) }.getOrNull() } ?: return@mapNotNull null
         val item = BuiltInRegistries.ITEM.getOptional(Identifier.parse(e.type)).orElse(null) ?: return@mapNotNull null
-        LegacyBox(ItemStack(item).apply {
+        LegacyBox(id, ItemStack(item).apply {
             set(DataComponents.CONTAINER, net.minecraft.world.item.component.ItemContainerContents.fromItems(items))
             if (e.name != "Shulker Box" && e.name.isNotEmpty()) set(DataComponents.CUSTOM_NAME, Component.literal(e.name))
         }, e)
+    }
+
+    /** Keeps only these 2.x records; the rest are leftovers no box can match. */
+    internal fun keepLegacy(ids: Set<String>) {
+        if (legacyRecords.keys.retainAll(ids)) save()
+    }
+
+    /** 3.0 has seen these boxes for itself: their 2.x records go. */
+    internal fun dropLegacy(ids: Collection<String>) {
+        if (legacyRecords.keys.removeAll(ids.toSet())) save()
     }
 
     internal fun encodeStack(stack: ItemStack): ByteArray? = serializeItemListToNbt(listOf(stack))
@@ -1908,7 +1922,7 @@ object WTFClient : ClientModInitializer {
     fun isDebugModeEnabled(): Boolean = debugMode
 
     fun clearAllRecords() {
-        trackedShulkers.clear()
+        trackedShulkers.clear(); legacyRecords.clear()
         slotLedger.clear()
         persistedChestLedger.clear()
         transitOrder.clear()
@@ -3966,7 +3980,7 @@ object WTFClient : ClientModInitializer {
     // tickCounter restarts at 0. One function so DISCONNECT and load() cannot
     // drift apart.
     private fun resetWorldState() {
-        trackedShulkers.clear()
+        trackedShulkers.clear(); legacyRecords.clear()
         pendingHandSwap = null
         transitOrder.clear()
         pendingItemEntities.clear()
@@ -4104,6 +4118,8 @@ object WTFClient : ClientModInitializer {
     private fun applySave(save: ShulkerSave) {
         trackedShulkers.putAll(save.tracked_shulkers)
         migrate(save.version)
+        legacyRecords.clear()
+        trackedShulkers.forEach { (k, v) -> legacyRecords[k] = v.copy() }
         markerIcon = save.markerIcon?.takeIf { it in markerIcons } ?: markerIcons[0]
         markerColorIdx = save.markerColorIdx?.takeIf { it in markerColorOptions.indices } ?: 0
         save.chestSlotLedger?.forEach { (loc, slots) -> persistedChestLedger[loc] = slots.toMutableMap() }
@@ -4680,7 +4696,7 @@ object WTFClient : ClientModInitializer {
         val file = getConfigFile(id)
         file.parentFile.mkdirs()
 
-        val happyShulkers = trackedShulkers.filterValues { it.happy }
+        val happyShulkers = HashMap(legacyRecords)
 
         val totalCached = happyShulkers.values.count { it.cachedContents != null }
         val totalBytes = happyShulkers.values.mapNotNull { it.cachedContents?.size ?: 0 }.sum()

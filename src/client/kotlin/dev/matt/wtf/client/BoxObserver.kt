@@ -117,6 +117,7 @@ object BoxObserver {
     fun reset() {
         sightings.restore(emptyList(), emptyList())
         sightings.pendingMarks.clear()
+        legacySigs.clear()
         openPlace = null
         stackBySig.clear(); encoded.clear(); lastObserved.clear()
         file = null; lastWritten = null; shulkerScreen = null; shulkerPlace = null
@@ -134,6 +135,8 @@ object BoxObserver {
         val boxes = loaded.value.boxes?.takeIf { it.version >= SAVE_VERSION }
         if (boxes == null) return importLegacy()
         sightings.load(boxes)
+        for (b in WTFClient.legacyBoxes()) sigOf(b.stack)?.let { legacySigs[b.id] = it }
+        WTFClient.keepLegacy(legacySigs.keys)
         for (s in loaded.value.stacks.orEmpty()) {
             val sig = s.sig ?: continue
             val nbt = s.nbt ?: continue
@@ -154,20 +157,25 @@ object BoxObserver {
     private fun importLegacy() {
         val seen = LinkedHashMap<Pair<Place, Int>, Sighting>()
         val lost = ArrayList<Sighting>()
+        val ids = HashMap<Sighting, String>() // which 2.x record each import came from
         val legacy = WTFClient.legacyBoxes()
         for (b in legacy.sortedBy { it.e.last_update_time.toLongOrNull() ?: 0L }) {
             val sig = sigOf(b.stack) ?: continue
             val at = b.e.last_update_time.toLongOrNull() ?: 0L
-            if (b.e.state == "inv") { if (b.e.happy) sightings.pendingMarks += sig; continue }
+            if (b.e.state == "inv") { if (b.e.happy) sightings.pendingMarks += sig; legacySigs[b.id] = sig; continue }
             val where = legacyPlace(b.e.state, b.e.dim, b.e.coords, b.e.slotIndex)
-            if (where == null) lost += Sighting(Place.Inventory, 0, sig, at, b.e.happy)
-            else seen[where] = Sighting(where.first, where.second, sig, at, b.e.happy) // newest wins a slot
+            val s = Sighting(where?.first ?: Place.Inventory, where?.second ?: 0, sig, at, b.e.happy)
+            ids[s] = b.id
+            if (where == null) lost += s else seen[where] = s // newest wins a slot
         }
         // 2.x often kept a stale "lost" record of a box it also had somewhere
         // real; showing both would list the box twice.
         // ponytail: drops a true lost twin too, rare enough for a one-off import.
         lost.removeAll { l -> seen.values.any { it.sig == l.sig } }
         sightings.restore(seen.values.toList(), lost)
+        // Older copies and stale duplicates were not imported: drop them now.
+        for (s in seen.values + lost) legacySigs[ids.getValue(s)] = s.sig
+        WTFClient.keepLegacy(legacySigs.keys)
         if (legacy.isNotEmpty()) org.slf4j.LoggerFactory.getLogger("wtf").info("imported 2.x: ${seen.size} placed, ${lost.size} lost, ${sightings.pendingMarks.size} in inventory")
     }
 
@@ -329,7 +337,15 @@ object BoxObserver {
         if (lastObserved[place] == slots) return
         lastObserved[place] = slots
         sightings.observe(place, slots, now)
+        if (legacySigs.isNotEmpty()) {
+            // Each box seen settles one 2.x record of its look.
+            val done = slots.values.mapNotNull { sig -> legacySigs.entries.firstOrNull { it.value == sig }?.key?.also { legacySigs.remove(it) } }
+            if (done.isNotEmpty()) WTFClient.dropLegacy(done)
+        }
     }
+
+    /** 2.x records not yet matched by a box 3.0 saw, by 2.x id. */
+    private val legacySigs = HashMap<String, BoxSig>()
 
     private inline fun <T> Iterable<T>.associateNotNull(f: (T) -> Pair<Int, BoxSig?>): Map<Int, BoxSig> {
         val out = LinkedHashMap<Int, BoxSig>()
