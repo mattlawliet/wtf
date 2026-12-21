@@ -82,8 +82,8 @@ dependencies {
 	implementation("net.fabricmc.fabric-api:fabric-api:${providers.gradleProperty("fabric_api_version").get()}")
 	implementation("net.fabricmc:fabric-language-kotlin:${providers.gradleProperty("fabric_kotlin_version").get()}")
 
-	compileOnly("maven.modrinth:modmenu:20.0.5")
-	localRuntime("maven.modrinth:modmenu:20.0.5")
+	compileOnly("maven.modrinth:modmenu:21.0.1")
+	localRuntime("maven.modrinth:modmenu:21.0.1")
 
 	testImplementation(kotlin("test"))
 

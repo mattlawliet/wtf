@@ -31,7 +31,7 @@ class WtfScenarios : FabricClientGameTest {
             var conn = server.connect()
             // The mod holds off for 100 ticks after a join.
             fun joined() {
-                conn.clientLevel.waitForChunksRender()
+                conn.waitForChunksRender()
                 ctx.waitTicks(120)
             }
             // `offline` runs between disconnect and reconnect - the only moment
@@ -313,7 +313,7 @@ class WtfScenarios : FabricClientGameTest {
         h.put("hotbar.0", h.box("V3Drop", h.uniqueFill()))
         h.ctx.waitTicks(20)
         h.select(0)
-        h.ctx.runOnClient<RuntimeException> { it.player!!.drop(true) }
+        h.ctx.runOnClient<RuntimeException> { it.gameMode!!.dropItem(it.player!!, true) }
         h.ctx.waitTicks(35) // thrown out of reach; covers 1 s of lag
         h.check(h.seen("V3Drop").map { it.place.substringBefore('|') } == listOf("ground"), "dropped: ${h.seen("V3Drop")} lost ${h.lost("V3Drop")}")
         h.cmd("tp Player0 @e[type=item,limit=1,sort=nearest]")

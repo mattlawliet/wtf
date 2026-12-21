@@ -658,8 +658,8 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         if (WTFClient.locateKeyBinding?.matches(event) == true) { locate(); return true }
         val page = (barH - ROW_H).coerceAtLeast(ROW_H)
         when (event.key()) {
-            org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_DOWN -> { scroll = (scroll + page).coerceAtMost(maxScroll); return true }
-            org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_UP -> { scroll = (scroll - page).coerceAtLeast(0); return true }
+            com.mojang.blaze3d.platform.InputConstants.KEY_PAGEDOWN -> { scroll = (scroll + page).coerceAtMost(maxScroll); return true }
+            com.mojang.blaze3d.platform.InputConstants.KEY_PAGEUP -> { scroll = (scroll - page).coerceAtLeast(0); return true }
         }
         val h = hovered
         if (h != null && WTFClient.toggleHappyKeyBinding?.matches(event) == true) {

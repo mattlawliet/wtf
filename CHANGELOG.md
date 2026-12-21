@@ -2,6 +2,8 @@
 
 ## 3.0.0-alpha.7
 
+- Builds for Minecraft 26.3 (branch `26.3`): keys use `InputConstants` now
+  that 26.3 is on SDL, and the drop hook moved to `MultiPlayerGameMode.dropItem`.
 - The guide line runs under its container's chevron; a selected row's accent
   bar covers it instead of sitting beside it.
 

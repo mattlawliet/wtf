@@ -1973,12 +1973,12 @@ object WTFClient : ClientModInitializer {
             Identifier.fromNamespaceAndPath("wtf", "mod")
         )
         val keyBinding = net.minecraft.client.KeyMapping(
-            "key.wtf.shulker_list", InputConstants.Type.KEYSYM, -1, category
+            "key.wtf.shulker_list", InputConstants.Type.KEYBOARD, -1, category
         )
         KeyMappingHelper.registerKeyMapping(keyBinding)
 
         val toggleHappyKeyBindingLocal = net.minecraft.client.KeyMapping(
-            "key.wtf.toggle_happy", InputConstants.Type.KEYSYM, -1, category
+            "key.wtf.toggle_happy", InputConstants.Type.KEYBOARD, -1, category
         )
         toggleHappyKeyBinding = toggleHappyKeyBindingLocal
         KeyMappingHelper.registerKeyMapping(toggleHappyKeyBindingLocal)
@@ -1986,7 +1986,7 @@ object WTFClient : ClientModInitializer {
         // Box list: locate the selected box. Enter by default, rebindable like
         // every other key the mod uses.
         locateKeyBinding = net.minecraft.client.KeyMapping(
-            "key.wtf.locate", InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER, category
+            "key.wtf.locate", InputConstants.Type.KEYBOARD, InputConstants.KEY_RETURN, category
         ).also { KeyMappingHelper.registerKeyMapping(it) }
 
         // KeyMapping.click()/isDown are never updated while any Screen is open

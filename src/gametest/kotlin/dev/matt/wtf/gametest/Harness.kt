@@ -9,7 +9,6 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.component.DataComponents
 import net.minecraft.world.inventory.ContainerInput
 import net.minecraft.world.item.ItemStack
-import org.lwjgl.glfw.GLFW
 import java.io.File
 
 // What the mod believes about one box. Read straight out of WTFClient by
@@ -79,7 +78,7 @@ class Harness(val ctx: ClientGameTestContext) {
     private val toggleKey: KeyMapping by lazy {
         ctx.computeOnClient<KeyMapping, RuntimeException> { mc ->
             val km = mc.options.keyMappings.first { it.name == "key.wtf.toggle_happy" }
-            km.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_K))
+            km.setKey(InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_K))
             KeyMapping.resetMapping()
             km
         }
@@ -165,7 +164,7 @@ class Harness(val ctx: ClientGameTestContext) {
     }
 
     fun closeScreen() {
-        ctx.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE)
+        ctx.getInput().pressKey(InputConstants.KEY_ESCAPE)
         ctx.waitFor({ it.gui.screen() == null }, 100)
         ctx.waitTicks(5)
     }

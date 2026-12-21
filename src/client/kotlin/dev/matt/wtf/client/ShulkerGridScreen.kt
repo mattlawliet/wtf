@@ -186,7 +186,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
         // Tab accepts the suggestion, the way chat's does. Only when there is one
         // to accept, so tab keeps its normal behaviour otherwise.
         val field = searchField
-        if (event.key() == org.lwjgl.glfw.GLFW.GLFW_KEY_TAB && field != null && field.isFocused) {
+        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_TAB && field != null && field.isFocused) {
             val completion = completionFor(field.value)
             if (completion.isNotEmpty()) {
                 field.value = field.value + completion

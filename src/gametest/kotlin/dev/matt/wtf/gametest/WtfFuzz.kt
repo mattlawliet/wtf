@@ -56,7 +56,7 @@ class WtfFuzz : FabricClientGameTest {
             h.server = server
             var conn = server.connect()
             fun joined() {
-                conn.clientLevel.waitForChunksRender()
+                conn.waitForChunksRender()
                 ctx.waitTicks(120)
             }
             val relog = {
