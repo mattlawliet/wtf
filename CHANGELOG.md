@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0-alpha.7
+
+- The guide line runs under its container's chevron; a selected row's accent
+  bar covers it instead of sitting beside it.
+
 ## 3.0.0-alpha.6
 
 - Boxes inside a chest or ender chest sit one step further in, on a guide

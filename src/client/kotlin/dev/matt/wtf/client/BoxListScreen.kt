@@ -389,7 +389,9 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
             // Inside a container: one step further in, hung off a guide line from its
             // chevron, so they never read like the placed boxes next to the header.
             val cx = gx + INDENT
-            val rowsTop = y
+            // Under the chevron's tip; a selected row's accent bar covers it, not beside it.
+            val rowsH = (rows.size + if (folded) 1 else 0) * ROW_H
+            g.fill(gx + 9, y, gx + 10, y + rowsH - 3, 0xFF4A4C54.toInt())
             for (row in rows) {
                 if (visible(y, ROW_H)) drawRow(g, row, k, gr.place == null, cx, y, lw - ind - INDENT, mouseX, mouseY, ly, lh, hitList)
                 y += ROW_H
@@ -401,7 +403,6 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
                 }
                 y += ROW_H
             }
-            g.fill(gx + 7, rowsTop, gx + 8, y - 3, 0xFF4A4C54.toInt())
             y += 2
         }
         if (gs.isEmpty()) {
