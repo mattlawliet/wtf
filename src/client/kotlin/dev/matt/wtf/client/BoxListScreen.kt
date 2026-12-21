@@ -187,6 +187,8 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         return "$x $y $z · ${d}m"
     }
 
+    private fun solo(gr: BoxGroup) = gr.place is Place.Placed && gr.rows.size == 1
+
     private fun section(p: Place?): String? = when (p) {
         Place.Inventory, Place.Cursor, Place.Ender -> "WITH YOU"
         null -> null
@@ -313,7 +315,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         // Fold long groups only when everything open would not fit anyway.
         val fullH = 3 + gs.map { section(it.place) }.distinct().count { it != null } * SECTION_H +
             gs.withIndex().filter { sectionOpen(section(it.value.place)) }
-                .sumOf { (i, gr) -> HEAD_H + 2 + if (isOpen(gr, i, firstWorld)) gr.rows.size * ROW_H else 0 }
+                .sumOf { (i, gr) -> if (solo(gr)) ROW_H + 2 else HEAD_H + 2 + if (isOpen(gr, i, firstWorld)) gr.rows.size * ROW_H else 0 }
         val roomForAll = fullH <= lh
         g.enableScissor(lx, ly, lx + lw, ly + lh)
         var y = ly + 3 - scroll
@@ -348,6 +350,13 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
             // Groups sit one step in from their section, rows with them: a tree.
             val ind = if (sec != null) INDENT else 0
             val gx = lx + ind
+            // A placed box is its own place: one row with where it is, no header over it.
+            if (solo(gr)) {
+                val p = gr.place as Place.Placed
+                if (visible(y, ROW_H)) drawRow(g, gr.rows[0], k, false, gx, y, lw - ind, mouseX, mouseY, ly, lh, hitList, posText(p.dim, p.x, p.y, p.z))
+                y += ROW_H + 2
+                continue
+            }
             if (visible(y, HEAD_H)) {
                 if (i > 0 && !open) g.fill(lx, y - 1, lx + lw, y, 0xFF24252A.toInt())
                 // Small: a block icon and where, not a word that says "chest".
@@ -442,7 +451,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
 
     private fun drawRow(
         g: GuiGraphicsExtractor, row: BoxRow, k: String, lost: Boolean, x: Int, y: Int, w: Int,
-        mouseX: Int, mouseY: Int, clipY: Int, clipH: Int, hitList: MutableList<Hit>,
+        mouseX: Int, mouseY: Int, clipY: Int, clipH: Int, hitList: MutableList<Hit>, where: String? = null,
     ) {
         val isSel = selected == idOf(k, row)
         val isHover = mouseX in x until x + w && mouseY in y until y + ROW_H && mouseY in clipY until clipY + clipH
@@ -465,12 +474,19 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         var nameX = x + 30
         val twin = if (row.count > 1) " ×${row.count}" else ""
         val markW = if (row.first.marked) 7 else 0
-        val room = w - 30 - 8 - peekW - tw(twin) - markW - 4
+        // Where it is wins over the name: the name gets clipped first.
+        val whereW = where?.let { tw(it) + 5 } ?: 0
+        val room = (w - 30 - 8 - peekW - tw(twin) - markW - 4 - whereW).coerceAtLeast(30)
         val name = clip(displayName(row.sig), room, true)
         txt(g, name, nameX, y + 4, color, true)
         nameX += tw(name, true)
         if (twin.isNotEmpty()) { txt(g, twin, nameX, y + 4, FAINT); nameX += tw(twin) }
         if (markW > 0) g.fill(nameX + 3, y + 7, nameX + 6, y + 10, ACCENT)
+        where?.let {
+            val wx = nameX + markW + 5
+            val left = x + w - 8 - peekW - 4 - wx
+            if (left > 20) txt(g, clip(it, left), wx, y + 4, FAINT)
+        }
         peek.forEachIndexed { i, it -> small(g, it, x + w - 8 - peekW + i * 11, y + 3, 10) }
 
         hitList += Hit(x, maxOf(y, clipY), x + w, minOf(y + ROW_H, clipY + clipH)) { selected = idOf(k, row) }
