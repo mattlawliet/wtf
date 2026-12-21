@@ -2537,6 +2537,7 @@ object WTFClient : ClientModInitializer {
         }
 
         ClientPlayConnectionEvents.JOIN.register { _, _, client ->
+            moveNameKeyedRecords()
             load()
             BoxObserver.load()
             // Without this, repairSlotUUIDs/onMenuClickPost stay dead until the
@@ -3956,8 +3957,32 @@ object WTFClient : ClientModInitializer {
         val server = mc.currentServer
         if (server != null) return "server_${sanitize(server.ip)}"
         val sp = mc.singleplayerServer
-        if (sp != null) return "local_${sanitize(sp.worldData.levelName)}"
+        if (sp != null) return "local_${sanitize(worldFolder(sp)?.fileName?.toString() ?: sp.worldData.levelName)}"
         return null
+    }
+
+    // The save folder, not the in-game name: two worlds can share a name
+    // ("New World" twice) and then shared one record.
+    private fun worldFolder(sp: net.minecraft.server.MinecraftServer): java.nio.file.Path? =
+        runCatching { sp.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize() }.getOrNull()
+
+    /**
+     * Records made before 3.0.0 sit under the world's in-game name. Move them
+     * to the folder id, unless another save folder owns that name - then they
+     * are that world's, and this one starts fresh.
+     */
+    private fun moveNameKeyedRecords() {
+        val sp = Minecraft.getInstance().singleplayerServer ?: return
+        val folder = worldFolder(sp) ?: return
+        val newId = getWorldId() ?: return
+        val oldId = "local_${sanitize(sp.worldData.levelName)}"
+        if (oldId == newId) return
+        val newDir = getConfigFile(newId).parentFile
+        val oldDir = getConfigFile(oldId).parentFile
+        if (newDir.exists() || !oldDir.exists()) return
+        val owned = folder.parent?.toFile()?.listFiles()?.any { it.isDirectory && "local_${sanitize(it.name)}" == oldId } == true
+        if (owned) return
+        if (oldDir.renameTo(newDir)) log("moved records $oldId -> $newId")
     }
 
     private fun getConfigFile(worldId: String): File {
