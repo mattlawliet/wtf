@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0-alpha.5
+
+- In "Marked only" mode the list has no Delete button: Unmark takes a box
+  off the list. Delete stays in "All seen" mode.
+
 ## 3.0.0-alpha.4
 
 - **The box list shows marked boxes only**, like 2.x. Every box seen is still

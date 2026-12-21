@@ -571,6 +571,8 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
         button(if (marked) "Unmark" else "Mark", false, true) {
             BoxObserver.sightings.toggle(row.first)?.let { now -> selected = selected?.copy(marked = now) }
         }
+        // Marked only: unmarking already takes the box off the list, so Delete is the same button twice.
+        if (!WTFClient.getShowAllBoxes()) return
         // Second click confirms, as in 2.x.
         val confirming = pendingDelete == row.first
         button(if (confirming) "Click again to delete" else "Delete", false, true) {
