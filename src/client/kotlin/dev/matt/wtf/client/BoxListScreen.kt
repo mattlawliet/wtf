@@ -386,17 +386,22 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
             if (!open) continue
             val folded = !roomForAll && k !in showAll && query.isEmpty() && gr.rows.size > FOLD_AFTER + 1
             val rows = if (folded) gr.rows.take(FOLD_AFTER) else gr.rows
+            // Inside a container: one step further in, hung off a guide line from its
+            // chevron, so they never read like the placed boxes next to the header.
+            val cx = gx + INDENT
+            val rowsTop = y
             for (row in rows) {
-                if (visible(y, ROW_H)) drawRow(g, row, k, gr.place == null, gx, y, lw - ind, mouseX, mouseY, ly, lh, hitList)
+                if (visible(y, ROW_H)) drawRow(g, row, k, gr.place == null, cx, y, lw - ind - INDENT, mouseX, mouseY, ly, lh, hitList)
                 y += ROW_H
             }
             if (folded) {
                 if (visible(y, ROW_H)) {
-                    txt(g, "+ ${gr.rows.size - FOLD_AFTER} more", gx + 12, y + 4, DIM)
+                    txt(g, "+ ${gr.rows.size - FOLD_AFTER} more", cx + 12, y + 4, DIM)
                     hitList += Hit(lx, maxOf(y, ly), lx + lw, minOf(y + ROW_H, ly + lh)) { showAll += k }
                 }
                 y += ROW_H
             }
+            g.fill(gx + 7, rowsTop, gx + 8, y - 3, 0xFF4A4C54.toInt())
             y += 2
         }
         if (gs.isEmpty()) {

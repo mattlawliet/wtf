@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-alpha.6
+
+- Boxes inside a chest or ender chest sit one step further in, on a guide
+  line under their container, so they no longer look like the placed boxes
+  beside it.
+
 ## 3.0.0-alpha.5
 
 - In "Marked only" mode the list has no Delete button: Unmark takes a box
