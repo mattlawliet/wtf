@@ -1973,12 +1973,12 @@ object WTFClient : ClientModInitializer {
             Identifier.fromNamespaceAndPath("wtf", "mod")
         )
         val keyBinding = net.minecraft.client.KeyMapping(
-            "key.wtf.shulker_list", InputConstants.Type.KEYSYM, -1, category
+            "key.wtf.shulker_list", InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.value, category
         )
         KeyMappingHelper.registerKeyMapping(keyBinding)
 
         val toggleHappyKeyBindingLocal = net.minecraft.client.KeyMapping(
-            "key.wtf.toggle_happy", InputConstants.Type.KEYSYM, -1, category
+            "key.wtf.toggle_happy", InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.value, category
         )
         toggleHappyKeyBinding = toggleHappyKeyBindingLocal
         KeyMappingHelper.registerKeyMapping(toggleHappyKeyBindingLocal)
