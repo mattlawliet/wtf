@@ -616,7 +616,7 @@ class BoxListScreen : Screen(Component.literal("WTF")) {
     // ---------------------------------------------------------------- input
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (event.button() == 0) {
+        if (event.button() == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT) {
             val mx = event.x.toInt(); val my = event.y.toInt()
             clickX = event.x
             clickY = event.y

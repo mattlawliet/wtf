@@ -719,7 +719,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
         val mouseY = mouseButtonEvent.y
         val button = mouseButtonEvent.button()
 
-        if (button == 0) {
+        if (button == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT) {
             val gBounds = glowButtonBounds
             if (gBounds != null && mouseX >= gBounds[0] && mouseX < gBounds[2] && mouseY >= gBounds[1] && mouseY < gBounds[3]) {
                 WTFClient.setItemGlowEnabled(!WTFClient.isItemGlowEnabled())
@@ -747,7 +747,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
             }
         }
 
-        if (button == 0) {
+        if (button == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT) {
             val iBounds = infoBounds
             if (iBounds != null && mouseX >= iBounds[0] && mouseX < iBounds[2] && mouseY >= iBounds[1] && mouseY < iBounds[3]) {
                 showInfo = !showInfo
@@ -756,7 +756,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
             if (showInfo) { showInfo = false; return true }
         }
 
-        if (button == 0 && mouseX >= leftPanelWidth) {
+        if (button == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && mouseX >= leftPanelWidth) {
             val lBounds = locateButtonBounds
             val locateSelected = allEntries.find { it.id == selectedId }
             if (lBounds != null && locateSelected != null &&
@@ -767,7 +767,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
             }
         }
 
-        if (button == 0 && mouseX >= leftPanelWidth) {
+        if (button == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && mouseX >= leftPanelWidth) {
             val wBounds = waypointButtonBounds
             val waypointSelected = allEntries.find { it.id == selectedId }
             if (wBounds != null && waypointSelected != null &&
@@ -778,7 +778,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
             }
         }
 
-        if (button == 0 && mouseX >= leftPanelWidth) {
+        if (button == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && mouseX >= leftPanelWidth) {
             val bounds = removeButtonBounds
             val selected = allEntries.find { it.id == selectedId }
             if (bounds != null && selected != null &&
@@ -800,7 +800,7 @@ class ShulkerGridScreen(entries: List<ShulkerEntry>) : Screen(Component.literal(
             }
         }
 
-        if (button == 0 && mouseX < leftPanelWidth) {
+        if (button == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && mouseX < leftPanelWidth) {
             val panelY = searchHeight + 10 + 14
             var currentY = panelY
 
